@@ -7,6 +7,8 @@ import { accountRoutes } from './routes/accounts.js';
 import { categoryRoutes } from './routes/categories.js';
 import { paymentMethodRoutes } from './routes/paymentMethods.js';
 import { yearRoutes } from './routes/years.js';
+import { transactionRoutes } from './routes/transactions.js';
+import { DomainValidationError } from './services/transaction.service.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -48,6 +50,12 @@ async function bootstrap(): Promise<void> {
       });
     }
 
+    if (error instanceof DomainValidationError) {
+      return reply.status(error.statusCode).send({
+        message: error.message,
+      });
+    }
+
     const fullMessage = extractErrorMessages(error);
     if (fullMessage.includes('UNIQUE constraint failed')) {
       let conflictMessage = 'Já existe um registro cadastrado com este nome.';
@@ -61,6 +69,19 @@ async function bootstrap(): Promise<void> {
 
       return reply.status(409).send({
         message: conflictMessage,
+      });
+    }
+
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'statusCode' in error &&
+      typeof error.statusCode === 'number' &&
+      error.statusCode >= 400 &&
+      error.statusCode < 500
+    ) {
+      return reply.status(error.statusCode).send({
+        message: 'Requisição inválida enviada ao servidor.',
       });
     }
 
@@ -78,6 +99,7 @@ async function bootstrap(): Promise<void> {
   await app.register(categoryRoutes, { prefix: '/api/categories' });
   await app.register(paymentMethodRoutes, { prefix: '/api/payment-methods' });
   await app.register(yearRoutes, { prefix: '/api/years' });
+  await app.register(transactionRoutes, { prefix: '/api/transactions' });
 
   await app.listen({ port: PORT, host: HOST });
 }

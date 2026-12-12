@@ -1,10 +1,18 @@
+import type {
+  Transaction,
+  TransactionFilters,
+  TransactionPayload,
+} from '../types';
+
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const hasBody = options?.body !== undefined;
+
   const response = await fetch(url, {
+    ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
       ...(options?.headers ?? {}),
     },
-    ...options,
   });
 
   if (!response.ok) {
@@ -47,3 +55,68 @@ export const MONTHS_PT: Array<{ value: number; label: string }> = [
   { value: 11, label: 'Novembro' },
   { value: 12, label: 'Dezembro' },
 ];
+
+export function fetchTransactions(filters: TransactionFilters = {}): Promise<Transaction[]> {
+  const params = new URLSearchParams();
+
+  if (filters.year != null) params.set('year', String(filters.year));
+  if (filters.month != null) params.set('month', String(filters.month));
+  if (filters.accountId != null) params.set('accountId', String(filters.accountId));
+  if (filters.categoryId != null) params.set('categoryId', String(filters.categoryId));
+  if (filters.paymentMethodId != null) {
+    params.set('paymentMethodId', String(filters.paymentMethodId));
+  }
+  if (filters.kind) params.set('kind', filters.kind);
+  if (filters.billingMonth) params.set('billingMonth', filters.billingMonth);
+  if (filters.purchaseDate) params.set('purchaseDate', filters.purchaseDate);
+  if (filters.counterparty?.trim()) params.set('counterparty', filters.counterparty.trim());
+  if (filters.notes?.trim()) params.set('notes', filters.notes.trim());
+  if (filters.sortBy) params.set('sortBy', filters.sortBy);
+  if (filters.sortDir) params.set('sortDir', filters.sortDir);
+
+  const queryString = params.toString();
+  const url = queryString ? `/api/transactions?${queryString}` : '/api/transactions';
+  return apiRequest<Transaction[]>(url);
+}
+
+export function fetchCounterparties(search?: string): Promise<string[]> {
+  const params = new URLSearchParams();
+  if (search?.trim()) {
+    params.set('search', search.trim());
+  }
+  const queryString = params.toString();
+  const url = queryString
+    ? `/api/transactions/counterparties?${queryString}`
+    : '/api/transactions/counterparties';
+
+  return apiRequest<string[]>(url);
+}
+
+export function createTransaction(payload: TransactionPayload): Promise<Transaction> {
+  return apiRequest<Transaction>('/api/transactions', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTransaction(
+  id: number,
+  payload: TransactionPayload,
+): Promise<Transaction> {
+  return apiRequest<Transaction>(`/api/transactions/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTransaction(id: number): Promise<Transaction> {
+  return apiRequest<Transaction>(`/api/transactions/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export function duplicateTransactionNextMonth(id: number): Promise<Transaction> {
+  return apiRequest<Transaction>(`/api/transactions/${id}/duplicate-next-month`, {
+    method: 'POST',
+  });
+}

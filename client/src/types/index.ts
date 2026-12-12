@@ -35,3 +35,52 @@ export interface PaymentMethod {
   isCredit: number;
   isActive: number;
 }
+
+export type TransactionKind = 'income' | 'expense' | 'transfer';
+export type TransactionSortField = 'purchaseDate' | 'billingMonth' | 'counterparty' | 'amountCents';
+export type SortDirection = 'asc' | 'desc';
+
+export interface Transaction {
+  id: number;
+  kind: TransactionKind;
+  amountCents: number;
+  purchaseDate: string;
+  billingMonth: string;
+  accountId: number;
+  destinationAccountId: number | null;
+  categoryId: number | null;
+  paymentMethodId: number | null;
+  counterparty: string | null;
+  notes: string | null;
+  installmentGroupId: number | null;
+  installmentNumber: number | null;
+  createdAt: string;
+}
+
+export interface TransactionFilters {
+  year?: number;
+  month?: number;
+  accountId?: number;
+  categoryId?: number;
+  paymentMethodId?: number;
+  kind?: TransactionKind;
+  billingMonth?: string;
+  purchaseDate?: string;
+  counterparty?: string;
+  notes?: string;
+  sortBy?: TransactionSortField;
+  sortDir?: SortDirection;
+}
+
+export interface TransactionPayload {
+  kind: TransactionKind;
+  amountCents: number;
+  purchaseDate: string;
+  billingMonth?: string;
+  accountId: number;
+  destinationAccountId?: number | null;
+  categoryId?: number | null;
+  paymentMethodId?: number | null;
+  counterparty?: string | null;
+  notes?: string | null;
+}

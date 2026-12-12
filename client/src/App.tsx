@@ -12,9 +12,17 @@ import {
   TrendingUp,
   Vault,
 } from 'lucide-react';
+import { TransactionModal } from './components/TransactionModal';
 import { apiRequest, MONTHS_PT } from './lib/api';
 import { Settings } from './pages/Settings';
-import type { RouteKey } from './types';
+import { TransactionsPage } from './pages/TransactionsPage';
+import type {
+  Account,
+  Category,
+  PaymentMethod,
+  RouteKey,
+  Transaction,
+} from './types';
 
 const NAV_ITEMS: Array<{ key: RouteKey; label: string; icon: typeof LayoutDashboard }> = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -26,7 +34,7 @@ const NAV_ITEMS: Array<{ key: RouteKey; label: string; icon: typeof LayoutDashbo
 ];
 
 export function App() {
-  const [activeRoute, setActiveRoute] = useState<RouteKey>('settings');
+  const [activeRoute, setActiveRoute] = useState<RouteKey>('transactions');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('talvy-theme');
     return saved === 'light' ? 'light' : 'dark';
@@ -37,6 +45,16 @@ export function App() {
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [isAddingYear, setIsAddingYear] = useState(false);
   const [newYearInput, setNewYearInput] = useState('');
+
+  // Shared lookup entities for TransactionModal and pages
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+
+  // Global TransactionModal state
+  const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [transactionsRefreshTrigger, setTransactionsRefreshTrigger] = useState(0);
 
   // Sync theme class with document root and localStorage
   useEffect(() => {
@@ -77,9 +95,32 @@ export function App() {
     }
   }, []);
 
+  const loadLookups = useCallback(async () => {
+    try {
+      const [accountsData, categoriesData, paymentMethodsData] = await Promise.all([
+        apiRequest<Account[]>('/api/accounts'),
+        apiRequest<Category[]>('/api/categories'),
+        apiRequest<PaymentMethod[]>('/api/payment-methods'),
+      ]);
+      setAccounts(accountsData);
+      setCategories(categoriesData);
+      setPaymentMethods(paymentMethodsData);
+    } catch {
+      // Keep current lookup state on transient fetch error
+    }
+  }, []);
+
   useEffect(() => {
     loadYears();
-  }, [loadYears]);
+    loadLookups();
+  }, [loadYears, loadLookups]);
+
+  // Refresh lookups when navigating away from Settings so edits reflect immediately
+  useEffect(() => {
+    if (activeRoute !== 'settings') {
+      loadLookups();
+    }
+  }, [activeRoute, loadLookups]);
 
   const handleCreateYear = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -94,6 +135,21 @@ export function App() {
     setSelectedYear(result.year);
     setNewYearInput('');
     setIsAddingYear(false);
+  };
+
+  const handleOpenNewTransactionModal = () => {
+    setEditingTransaction(null);
+    setIsTransactionModalOpen(true);
+  };
+
+  const handleOpenEditTransactionModal = (tx: Transaction) => {
+    setEditingTransaction(tx);
+    setIsTransactionModalOpen(true);
+  };
+
+  const handleTransactionSaved = () => {
+    setTransactionsRefreshTrigger((prev) => prev + 1);
+    loadYears();
   };
 
   const currentNav = NAV_ITEMS.find((item) => item.key === activeRoute) ?? NAV_ITEMS[0];
@@ -149,7 +205,11 @@ export function App() {
             className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <span className="flex items-center gap-2">
-              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-600" />}
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Moon className="h-4 w-4 text-indigo-600" />
+              )}
               {theme === 'dark' ? 'Modo Claro' : 'Modo Escuro'}
             </span>
             <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
@@ -229,24 +289,39 @@ export function App() {
                 className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <CalendarPlus className="h-3.5 w-3.5" />
-                <span>+ Novo Ano</span>
+                <span>Novo Ano</span>
               </button>
             )}
 
             <button
               type="button"
-              onClick={() => setActiveRoute('transactions')}
+              onClick={handleOpenNewTransactionModal}
               className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
             >
               <Plus className="h-4 w-4" />
-              <span>+ Novo Lançamento</span>
+              <span>Novo Lançamento</span>
             </button>
           </div>
         </header>
 
         <main className="flex-1 p-6">
-          {activeRoute === 'settings' ? (
-            <Settings onYearsChanged={loadYears} />
+          {activeRoute === 'transactions' ? (
+            <TransactionsPage
+              years={years}
+              accounts={accounts}
+              categories={categories}
+              paymentMethods={paymentMethods}
+              onEditTransaction={handleOpenEditTransactionModal}
+              refreshTrigger={transactionsRefreshTrigger}
+              onDataChanged={loadYears}
+            />
+          ) : activeRoute === 'settings' ? (
+            <Settings
+              onYearsChanged={() => {
+                loadYears();
+                loadLookups();
+              }}
+            />
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
               {currentNav.label} — {MONTHS_PT.find((m) => m.value === selectedMonth)?.label}{' '}
@@ -255,6 +330,20 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Global Transaction Modal */}
+      <TransactionModal
+        isOpen={isTransactionModalOpen}
+        onClose={() => {
+          setIsTransactionModalOpen(false);
+          setEditingTransaction(null);
+        }}
+        onSaved={handleTransactionSaved}
+        accounts={accounts}
+        categories={categories}
+        paymentMethods={paymentMethods}
+        editingTransaction={editingTransaction}
+      />
     </div>
   );
 }

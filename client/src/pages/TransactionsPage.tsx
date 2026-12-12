@@ -1,0 +1,517 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  ArrowUpDown,
+  CalendarClock,
+  CopyPlus,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { TransactionFiltersBar } from '../components/TransactionFiltersBar';
+import {
+  deleteTransaction,
+  duplicateTransactionNextMonth,
+  fetchCounterparties,
+  fetchTransactions,
+  formatBrlFromCents,
+} from '../lib/api';
+import {
+  formatIsoDateToBr,
+  formatYearMonthToBr,
+  getTodayIsoDate,
+} from '../lib/billingMonth';
+import type {
+  Account,
+  Category,
+  PaymentMethod,
+  Transaction,
+  TransactionFilters,
+  TransactionSortField,
+} from '../types';
+
+interface TransactionsPageProps {
+  years: number[];
+  accounts: Account[];
+  categories: Category[];
+  paymentMethods: PaymentMethod[];
+  onEditTransaction: (tx: Transaction) => void;
+  refreshTrigger?: number;
+  onDataChanged?: () => void;
+}
+
+const DEFAULT_FILTERS: TransactionFilters = {
+  sortBy: 'purchaseDate',
+  sortDir: 'desc',
+};
+
+export function TransactionsPage({
+  years,
+  accounts,
+  categories,
+  paymentMethods,
+  onEditTransaction,
+  refreshTrigger = 0,
+  onDataChanged,
+}: TransactionsPageProps) {
+  const [filters, setFilters] = useState<TransactionFilters>(DEFAULT_FILTERS);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [counterparties, setCounterparties] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyRowId, setBusyRowId] = useState<number | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Auto-dismiss error toast after 6 seconds (matches Settings.tsx)
+  useEffect(() => {
+    if (!errorMessage) return;
+    const timer = window.setTimeout(() => setErrorMessage(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [errorMessage]);
+
+  const accountMap = useMemo(() => {
+    const map = new Map<number, Account>();
+    for (const acc of accounts) map.set(acc.id, acc);
+    return map;
+  }, [accounts]);
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<number, Category>();
+    for (const cat of categories) map.set(cat.id, cat);
+    return map;
+  }, [categories]);
+
+  const paymentMethodMap = useMemo(() => {
+    const map = new Map<number, PaymentMethod>();
+    for (const pm of paymentMethods) map.set(pm.id, pm);
+    return map;
+  }, [paymentMethods]);
+
+  const loadTransactions = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await fetchTransactions(filters);
+      setTransactions(data);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao carregar os lançamentos.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [filters]);
+
+  useEffect(() => {
+    loadTransactions();
+  }, [loadTransactions, refreshTrigger]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchCounterparties()
+      .then((list) => {
+        if (!cancelled) setCounterparties(list);
+      })
+      .catch(() => {
+        // Non-blocking autocomplete load
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTrigger]);
+
+  function handleSort(field: TransactionSortField) {
+    setFilters((prev) => {
+      const isSameField = prev.sortBy === field;
+      const nextDir =
+        isSameField && prev.sortDir === 'desc' ? 'asc' : 'desc';
+      return {
+        ...prev,
+        sortBy: field,
+        sortDir: nextDir,
+      };
+    });
+  }
+
+  async function handleDuplicateNextMonth(tx: Transaction) {
+    try {
+      setBusyRowId(tx.id);
+      setErrorMessage(null);
+      await duplicateTransactionNextMonth(tx.id);
+      await loadTransactions();
+      onDataChanged?.();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao duplicar lançamento para o próximo mês.',
+      );
+    } finally {
+      setBusyRowId(null);
+    }
+  }
+
+  async function handleDelete(tx: Transaction) {
+    const label = tx.counterparty || formatBrlFromCents(tx.amountCents);
+    const confirmed = window.confirm(
+      `Deseja realmente excluir o lançamento "${label}"?`,
+    );
+    if (!confirmed) return;
+
+    try {
+      setBusyRowId(tx.id);
+      setErrorMessage(null);
+      await deleteTransaction(tx.id);
+      await loadTransactions();
+      onDataChanged?.();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Erro ao excluir lançamento.',
+      );
+    } finally {
+      setBusyRowId(null);
+    }
+  }
+
+  const todayIso = getTodayIsoDate();
+
+  const summary = useMemo(() => {
+    let incomeCents = 0;
+    let expenseCents = 0;
+    for (const tx of transactions) {
+      if (tx.kind === 'income') incomeCents += tx.amountCents;
+      if (tx.kind === 'expense') expenseCents += tx.amountCents;
+    }
+    return {
+      count: transactions.length,
+      incomeCents,
+      expenseCents,
+    };
+  }, [transactions]);
+
+  function renderSortIcon(field: TransactionSortField) {
+    if (filters.sortBy !== field) {
+      return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
+    }
+    return filters.sortDir === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-indigo-500" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-indigo-500" />
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Floating Error Toast (always visible regardless of scroll position) */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="fixed right-5 bottom-5 z-50 flex max-w-md items-center gap-3 rounded-xl border border-rose-500/40 bg-white px-4 py-3 text-sm font-medium text-rose-600 shadow-xl dark:bg-slate-900 dark:text-rose-400"
+        >
+          <AlertCircle className="h-5 w-5 shrink-0 text-rose-500" />
+          <span className="flex-1">{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Independent 10-field filter toolbar */}
+      <TransactionFiltersBar
+        filters={filters}
+        onChange={setFilters}
+        onReset={() =>
+          setFilters({
+            sortBy: filters.sortBy ?? 'purchaseDate',
+            sortDir: filters.sortDir ?? 'desc',
+          })
+        }
+        years={years}
+        accounts={accounts}
+        categories={categories}
+        paymentMethods={paymentMethods}
+        counterpartySuggestions={counterparties}
+      />
+
+      {/* Compact strip with filtered totals */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <span className="font-medium text-slate-600 dark:text-slate-400">
+          Exibindo{' '}
+          <strong className="font-mono-num text-slate-900 dark:text-slate-100">
+            {summary.count}
+          </strong>{' '}
+          {summary.count === 1 ? 'lançamento' : 'lançamentos'}
+        </span>
+
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="text-slate-600 dark:text-slate-400">
+            Receitas:{' '}
+            <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
+              {formatBrlFromCents(summary.incomeCents)}
+            </strong>
+          </span>
+          <span className="text-slate-600 dark:text-slate-400">
+            Despesas:{' '}
+            <strong className="font-mono-num text-rose-600 dark:text-rose-400">
+              {formatBrlFromCents(summary.expenseCents)}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Sortable Ledger Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <th className="px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('purchaseDate')}
+                    className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Data Compra
+                    {renderSortIcon('purchaseDate')}
+                  </button>
+                </th>
+                <th className="px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('billingMonth')}
+                    className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Mês Fatura
+                    {renderSortIcon('billingMonth')}
+                  </button>
+                </th>
+                <th className="px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('counterparty')}
+                    className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Estabelecimento / Origem
+                    {renderSortIcon('counterparty')}
+                  </button>
+                </th>
+                <th className="px-4 py-3">Observações</th>
+                <th className="px-4 py-3">Categoria</th>
+                <th className="px-4 py-3">Conta</th>
+                <th className="px-4 py-3">Forma</th>
+                <th className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('amountCents')}
+                    className="ml-auto inline-flex items-center justify-end gap-1.5 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Valor
+                    {renderSortIcon('amountCents')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 text-right">Ações</th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {loading ? (
+                <tr>
+                  <td
+                    colSpan={9}
+                    className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400"
+                  >
+                    Carregando lançamentos...
+                  </td>
+                </tr>
+              ) : transactions.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={9}
+                    className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400"
+                  >
+                    Nenhum lançamento encontrado para os filtros selecionados.
+                  </td>
+                </tr>
+              ) : (
+                transactions.map((tx) => {
+                  const isFuture = tx.purchaseDate > todayIso;
+                  const sourceAccount = accountMap.get(tx.accountId);
+                  const destAccount =
+                    tx.destinationAccountId != null
+                      ? accountMap.get(tx.destinationAccountId)
+                      : undefined;
+                  const category =
+                    tx.categoryId != null
+                      ? categoryMap.get(tx.categoryId)
+                      : undefined;
+                  const paymentMethod =
+                    tx.paymentMethodId != null
+                      ? paymentMethodMap.get(tx.paymentMethodId)
+                      : undefined;
+                  const isBusy = busyRowId === tx.id;
+
+                  return (
+                    <tr
+                      key={tx.id}
+                      className="transition hover:bg-slate-50/90 dark:hover:bg-slate-800/40"
+                    >
+                      {/* Data Compra + Previsto Badge */}
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num text-slate-800 dark:text-slate-200">
+                            {formatIsoDateToBr(tx.purchaseDate)}
+                          </span>
+                          {isFuture && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              <CalendarClock className="h-3 w-3" />
+                              Previsto
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Mês Fatura */}
+                      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {formatYearMonthToBr(tx.billingMonth)}
+                      </td>
+
+                      {/* Estabelecimento / Origem */}
+                      <td className="max-w-[220px] truncate px-4 py-3 font-medium text-slate-900 dark:text-slate-100">
+                        {tx.counterparty ||
+                          (tx.kind === 'transfer'
+                            ? 'Transferência entre contas'
+                            : '—')}
+                        {tx.installmentNumber != null && (
+                          <span className="font-mono-num ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            #{tx.installmentNumber}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Observações */}
+                      <td className="max-w-[200px] truncate px-4 py-3 text-slate-500 dark:text-slate-400">
+                        {tx.notes || '—'}
+                      </td>
+
+                      {/* Categoria */}
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {tx.kind === 'transfer' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                            <ArrowLeftRight className="h-3 w-3" />
+                            Transferência
+                          </span>
+                        ) : category ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: category.color }}
+                            />
+                            {category.name}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Conta */}
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {tx.kind === 'transfer' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium">
+                            <span>{sourceAccount?.name ?? '?'}</span>
+                            <span className="text-slate-400">→</span>
+                            <span>{destAccount?.name ?? '?'}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                            {sourceAccount && (
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: sourceAccount.color }}
+                              />
+                            )}
+                            {sourceAccount?.name ?? '—'}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Forma */}
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+                        {tx.kind === 'transfer'
+                          ? '—'
+                          : paymentMethod?.name ?? '—'}
+                      </td>
+
+                      {/* Valor */}
+                      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-right font-semibold">
+                        {tx.kind === 'income' && (
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            + {formatBrlFromCents(tx.amountCents)}
+                          </span>
+                        )}
+                        {tx.kind === 'expense' && (
+                          <span className="text-rose-600 dark:text-rose-400">
+                            - {formatBrlFromCents(tx.amountCents)}
+                          </span>
+                        )}
+                        {tx.kind === 'transfer' && (
+                          <span className="text-indigo-600 dark:text-indigo-400">
+                            {formatBrlFromCents(tx.amountCents)}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Ações */}
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => onEditTransaction(tx)}
+                            title="Editar lançamento"
+                            aria-label="Editar lançamento"
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDuplicateNextMonth(tx)}
+                            title="Duplicar p/ próximo mês"
+                            aria-label="Duplicar p/ próximo mês"
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-emerald-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                          >
+                            <CopyPlus className="h-4 w-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDelete(tx)}
+                            title="Excluir lançamento"
+                            aria-label="Excluir lançamento"
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-rose-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
