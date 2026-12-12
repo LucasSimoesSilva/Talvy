@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { TransactionModal } from './components/TransactionModal';
 import { apiRequest, MONTHS_PT } from './lib/api';
+import { InstallmentsPage } from './pages/InstallmentsPage';
 import { Settings } from './pages/Settings';
 import { TransactionsPage } from './pages/TransactionsPage';
 import type {
@@ -308,6 +309,15 @@ export function App() {
           {activeRoute === 'transactions' ? (
             <TransactionsPage
               years={years}
+              accounts={accounts}
+              categories={categories}
+              paymentMethods={paymentMethods}
+              onEditTransaction={handleOpenEditTransactionModal}
+              refreshTrigger={transactionsRefreshTrigger}
+              onDataChanged={loadYears}
+            />
+          ) : activeRoute === 'installments' ? (
+            <InstallmentsPage
               accounts={accounts}
               categories={categories}
               paymentMethods={paymentMethods}

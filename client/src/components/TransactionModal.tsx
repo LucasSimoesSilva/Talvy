@@ -5,19 +5,28 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   CalendarClock,
+  CreditCard,
   X,
 } from 'lucide-react';
 import {
   centsToInputString,
+  createInstallmentGroup,
   createTransaction,
   fetchCounterparties,
+  formatBrlFromCents,
   parseBrlInputToCents,
   updateTransaction,
 } from '../lib/api';
-import { getTodayIsoDate, resolveDefaultBillingMonth } from '../lib/billingMonth';
+import {
+  addMonthsToYearMonth,
+  formatYearMonthToBr,
+  getTodayIsoDate,
+  resolveDefaultBillingMonth,
+} from '../lib/billingMonth';
 import type {
   Account,
   Category,
+  InstallmentGroup,
   PaymentMethod,
   Transaction,
   TransactionKind,
@@ -27,7 +36,7 @@ import type {
 interface TransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: (saved: Transaction) => void;
+  onSaved: (saved: Transaction | InstallmentGroup) => void;
   accounts: Account[];
   categories: Category[];
   paymentMethods: PaymentMethod[];
@@ -130,6 +139,9 @@ export function TransactionModal({
   const [paymentMethodId, setPaymentMethodId] = useState<number>(0);
   const [counterparty, setCounterparty] = useState('');
   const [notes, setNotes] = useState('');
+  const [isInstallment, setIsInstallment] = useState(false);
+  const [totalInstallments, setTotalInstallments] = useState<number>(2);
+  const [installmentDescription, setInstallmentDescription] = useState('');
   const [counterpartySuggestions, setCounterpartySuggestions] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -181,6 +193,9 @@ export function TransactionModal({
       setPaymentMethodId(editingTransaction.paymentMethodId ?? 0);
       setCounterparty(editingTransaction.counterparty ?? '');
       setNotes(editingTransaction.notes ?? '');
+      setIsInstallment(false);
+      setTotalInstallments(2);
+      setInstallmentDescription('');
       return;
     }
 
@@ -212,6 +227,9 @@ export function TransactionModal({
     setPaymentMethodId(initialMethodId);
     setCounterparty('');
     setNotes('');
+    setIsInstallment(false);
+    setTotalInstallments(2);
+    setInstallmentDescription('');
   }, [
     isOpen,
     editingTransaction,
@@ -231,7 +249,14 @@ export function TransactionModal({
     }
   }, [isOpen, kind, filteredCategories, categoryId]);
 
-  // Auto-calculate billingMonth when purchaseDate, account, paymentMethod, or kind changes (unless manually overridden)
+  // Disable installment mode if user switches away from Despesa
+  useEffect(() => {
+    if (kind !== 'expense' && isInstallment) {
+      setIsInstallment(false);
+    }
+  }, [kind, isInstallment]);
+
+  // Auto-calculate billingMonth when purchaseDate, account, paymentMethod, or kind changes
   useEffect(() => {
     if (!isOpen || billingMonthTouched) return;
 
@@ -260,9 +285,45 @@ export function TransactionModal({
     paymentMethods,
   ]);
 
+  const installmentPreview = useMemo(() => {
+    if (!isInstallment || kind !== 'expense' || editingTransaction) return null;
+
+    const totalCents = parseBrlInputToCents(amountInput);
+    const count = Math.max(2, Math.min(120, Math.floor(totalInstallments || 2)));
+    const baseCents = Math.floor(totalCents / count);
+    const remainderCents = totalCents % count;
+    const firstInstallmentCents = baseCents + remainderCents;
+    const lastBillingMonth = addMonthsToYearMonth(billingMonth, count - 1);
+
+    return {
+      totalCents,
+      count,
+      baseCents,
+      firstInstallmentCents,
+      hasRemainder: remainderCents > 0,
+      lastBillingMonth,
+    };
+  }, [isInstallment, kind, editingTransaction, amountInput, totalInstallments, billingMonth]);
+
   if (!isOpen) return null;
 
   const isFutureEntry = purchaseDate > getTodayIsoDate();
+  const canConfigureInstallment = !editingTransaction && kind === 'expense';
+
+  function handleToggleInstallment(nextChecked: boolean) {
+    setIsInstallment(nextChecked);
+    if (nextChecked) {
+      if (!installmentDescription.trim() && counterparty.trim()) {
+        setInstallmentDescription(counterparty.trim());
+      }
+      const creditMethod = selectablePaymentMethods.find((pm) => pm.isCredit === 1);
+      const currentMethod = selectablePaymentMethods.find((pm) => pm.id === paymentMethodId);
+      if (creditMethod && currentMethod?.isCredit !== 1) {
+        setPaymentMethodId(creditMethod.id);
+        setBillingMonthTouched(false);
+      }
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -288,6 +349,58 @@ export function TransactionModal({
         setErrorMessage('A conta de destino deve ser diferente da conta de origem.');
         return;
       }
+    }
+
+    if (canConfigureInstallment && isInstallment) {
+      const normalizedCount = Math.floor(totalInstallments);
+      if (normalizedCount < 2 || normalizedCount > 120) {
+        setErrorMessage('O número de parcelas deve estar entre 2 e 120.');
+        return;
+      }
+      if (amountCents < normalizedCount) {
+        setErrorMessage('O valor total deve ser de pelo menos R$ 0,01 por parcela.');
+        return;
+      }
+      if (!categoryId) {
+        setErrorMessage('Selecione uma categoria para o parcelamento.');
+        return;
+      }
+      if (!paymentMethodId) {
+        setErrorMessage('Selecione uma forma de pagamento para o parcelamento.');
+        return;
+      }
+
+      const resolvedDescription =
+        installmentDescription.trim() || counterparty.trim() || notes.trim();
+      if (!resolvedDescription) {
+        setErrorMessage('Informe a descrição do parcelamento.');
+        return;
+      }
+
+      try {
+        setSubmitting(true);
+        const createdGroup = await createInstallmentGroup({
+          description: resolvedDescription,
+          totalAmountCents: amountCents,
+          totalInstallments: normalizedCount,
+          purchaseDate,
+          startBillingMonth: billingMonth,
+          accountId,
+          categoryId,
+          paymentMethodId,
+          counterparty: counterparty.trim() || null,
+          notes: notes.trim() || null,
+        });
+        onSaved(createdGroup);
+        onClose();
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Não foi possível criar o parcelamento.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
     }
 
     const payload: TransactionPayload = {
@@ -326,7 +439,7 @@ export function TransactionModal({
       aria-modal="true"
       aria-labelledby="transaction-modal-title"
     >
-      <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -397,11 +510,97 @@ export function TransactionModal({
             </div>
           )}
 
+          {/* Installment Purchase Toggle (New Expense only) */}
+          {canConfigureInstallment && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Compra Parcelada
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isInstallment}
+                  onClick={() => handleToggleInstallment(!isInstallment)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                    isInstallment
+                      ? 'bg-indigo-600'
+                      : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition duration-200 ${
+                      isInstallment ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {isInstallment && (
+                <div className="mt-3 space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Descrição do Parcelamento
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex.: Notebook, Passagem aérea, Sofá..."
+                        value={installmentDescription}
+                        onChange={(e) => setInstallmentDescription(e.target.value)}
+                        required={isInstallment}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Número de Parcelas
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={120}
+                        value={totalInstallments}
+                        onChange={(e) =>
+                          setTotalInstallments(
+                            Math.max(2, Math.min(120, Number.parseInt(e.target.value, 10) || 2)),
+                          )
+                        }
+                        required={isInstallment}
+                        className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  {installmentPreview && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-indigo-500/20 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300">
+                      <span className="font-mono-num font-medium">
+                        {installmentPreview.count}x de{' '}
+                        {formatBrlFromCents(installmentPreview.baseCents)}
+                        {installmentPreview.hasRemainder &&
+                          ` (1ª de ${formatBrlFromCents(installmentPreview.firstInstallmentCents)})`}
+                      </span>
+                      <span className="font-mono-num text-slate-600 dark:text-slate-400">
+                        Total: {formatBrlFromCents(installmentPreview.totalCents)} •{' '}
+                        {formatYearMonthToBr(billingMonth)} até{' '}
+                        {formatYearMonthToBr(installmentPreview.lastBillingMonth)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Amount + Purchase Date + Billing Month */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Valor (R$)
+                {isInstallment ? 'Valor Total (R$)' : 'Valor (R$)'}
               </label>
               <input
                 type="text"
@@ -432,7 +631,7 @@ export function TransactionModal({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Mês Fatura
+                {isInstallment ? '1ª Fatura' : 'Mês Fatura'}
               </label>
               <input
                 type="month"
@@ -525,9 +724,10 @@ export function TransactionModal({
                 <select
                   value={categoryId}
                   onChange={(e) => setCategoryId(Number(e.target.value))}
+                  required={isInstallment}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
-                  <option value={0}>Sem categoria</option>
+                  {!isInstallment && <option value={0}>Sem categoria</option>}
                   {filteredCategories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
@@ -546,9 +746,10 @@ export function TransactionModal({
                     setPaymentMethodId(Number(e.target.value));
                     setBillingMonthTouched(false);
                   }}
+                  required={isInstallment}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
-                  <option value={0}>Sem forma</option>
+                  {!isInstallment && <option value={0}>Sem forma</option>}
                   {selectablePaymentMethods.map((pm) => (
                     <option key={pm.id} value={pm.id}>
                       {pm.name}
@@ -620,7 +821,9 @@ export function TransactionModal({
                 ? 'Salvando...'
                 : editingTransaction
                   ? 'Salvar Alterações'
-                  : 'Salvar Lançamento'}
+                  : isInstallment
+                    ? `Criar ${totalInstallments} Parcelas`
+                    : 'Salvar Lançamento'}
             </button>
           </div>
         </form>

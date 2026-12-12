@@ -1,7 +1,10 @@
 import type {
+  CreateInstallmentGroupPayload,
+  InstallmentGroup,
   Transaction,
   TransactionFilters,
   TransactionPayload,
+  UpdateInstallmentGroupPayload,
 } from '../types';
 
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
@@ -120,3 +123,32 @@ export function duplicateTransactionNextMonth(id: number): Promise<Transaction> 
     method: 'POST',
   });
 }
+
+export function fetchInstallmentGroups(): Promise<InstallmentGroup[]> {
+  return apiRequest<InstallmentGroup[]>('/api/installments');
+}
+
+export function createInstallmentGroup(
+  payload: CreateInstallmentGroupPayload,
+): Promise<InstallmentGroup> {
+  return apiRequest<InstallmentGroup>('/api/installments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateInstallmentGroup(
+  id: number,
+  payload: UpdateInstallmentGroupPayload,
+): Promise<InstallmentGroup> {
+  return apiRequest<InstallmentGroup>(`/api/installments/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteInstallmentGroup(id: number): Promise<{ id: number }> {
+  return apiRequest<{ id: number }>(`/api/installments/${id}`, {
+    method: 'DELETE',
+  });
+} 

@@ -84,3 +84,45 @@ export interface TransactionPayload {
   counterparty?: string | null;
   notes?: string | null;
 }
+
+export interface InstallmentGroup {
+  id: number;
+  description: string;
+  totalAmountCents: number;
+  totalInstallments: number;
+  purchaseDate: string;
+  accountId: number;
+  categoryId: number;
+  paymentMethodId: number;
+  counterparty: string | null;
+  createdAt: string;
+  paidCount: number;
+  remainingCount: number;
+  paidAmountCents: number;
+  remainingAmountCents: number;
+  nextInstallmentAmountCents: number | null;
+  nextBillingMonth: string | null;
+  isCompleted: boolean;
+  installments: Transaction[];
+}
+
+export interface CreateInstallmentGroupPayload {
+  description: string;
+  totalAmountCents: number;
+  totalInstallments: number;
+  purchaseDate: string;
+  startBillingMonth?: string;
+  accountId: number;
+  categoryId: number;
+  paymentMethodId: number;
+  counterparty?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateInstallmentGroupPayload {
+  description?: string;
+  counterparty?: string | null;
+  accountId?: number;
+  categoryId?: number;
+  paymentMethodId?: number;
+}
