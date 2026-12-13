@@ -25,6 +25,10 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  TALVY_SHORTCUT_EVENTS,
+  useShortcutListener,
+} from '../hooks/useGlobalShortcuts';
+import {
   apiRequest,
   fetchDashboardSummary,
   formatBrlFromCents,
@@ -185,6 +189,49 @@ export function DashboardPage({
     }
   }, [years, selectedYear]);
 
+  // Chronological period navigation shortcuts (Alt+Left, Alt+Right, Alt+H)
+  const handleStepMonth = useCallback(
+    (delta: -1 | 1) => {
+      let nextMonth = selectedMonth + delta;
+      let nextYear = selectedYear;
+
+      if (nextMonth < 1) {
+        if (!years.includes(selectedYear - 1)) return;
+        nextMonth = 12;
+        nextYear = selectedYear - 1;
+      } else if (nextMonth > 12) {
+        if (!years.includes(selectedYear + 1)) return;
+        nextMonth = 1;
+        nextYear = selectedYear + 1;
+      }
+
+      setSelectedYear(nextYear);
+      setSelectedMonth(nextMonth);
+    },
+    [selectedMonth, selectedYear, years],
+  );
+
+  const handleCurrentPeriod = useCallback(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    setSelectedYear(
+      years.includes(currentYear)
+        ? currentYear
+        : (years[years.length - 1] ?? currentYear),
+    );
+    setSelectedMonth(now.getMonth() + 1);
+  }, [years]);
+
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.PREV_MONTH,
+    useCallback(() => handleStepMonth(-1), [handleStepMonth]),
+  );
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.NEXT_MONTH,
+    useCallback(() => handleStepMonth(1), [handleStepMonth]),
+  );
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.CURRENT_PERIOD, handleCurrentPeriod);
+
   // Auto-dismiss page error after 6 seconds
   useEffect(() => {
     if (!pageError) return;
@@ -342,6 +389,7 @@ export function DashboardPage({
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Mês"
+            title="Mês (Alt+← / Alt+→)"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(Number(e.target.value))}
             className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"

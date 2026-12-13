@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import { AccountReconciliationCard } from '../components/AccountReconciliationCard';
 import {
+  TALVY_SHORTCUT_EVENTS,
+  useShortcutListener,
+} from '../hooks/useGlobalShortcuts';
+import {
   apiRequest,
   fetchYearlyReconciliation,
   formatBrlFromCents,
@@ -92,6 +96,36 @@ export function ReconciliationPage({
       );
     }
   }, [years, selectedYear]);
+
+  // Year navigation shortcuts (Alt+Left, Alt+Right, Alt+H)
+  const handleStepYear = useCallback(
+    (delta: -1 | 1) => {
+      const targetYear = selectedYear + delta;
+      if (years.includes(targetYear)) {
+        setSelectedYear(targetYear);
+      }
+    },
+    [selectedYear, years],
+  );
+
+  const handleCurrentYear = useCallback(() => {
+    const currentYear = new Date().getFullYear();
+    setSelectedYear(
+      years.includes(currentYear)
+        ? currentYear
+        : (years[years.length - 1] ?? currentYear),
+    );
+  }, [years]);
+
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.PREV_MONTH,
+    useCallback(() => handleStepYear(-1), [handleStepYear]),
+  );
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.NEXT_MONTH,
+    useCallback(() => handleStepYear(1), [handleStepYear]),
+  );
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.CURRENT_PERIOD, handleCurrentYear);
 
   const loadReconciliation = useCallback(
     async (showSpinner = true) => {
@@ -179,6 +213,7 @@ export function ReconciliationPage({
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Ano da checagem"
+            title="Ano da checagem (Alt+← / Alt+→)"
             value={selectedYear}
             onChange={(e) => setSelectedYear(Number(e.target.value))}
             className="font-mono-num h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"

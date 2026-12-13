@@ -1,3 +1,4 @@
+import type React from 'react';
 import { FilterX, Search } from 'lucide-react';
 import { MONTHS_PT } from '../lib/api';
 import type {
@@ -17,6 +18,7 @@ interface TransactionFiltersBarProps {
   categories: Category[];
   paymentMethods: PaymentMethod[];
   counterpartySuggestions?: string[];
+  counterpartyInputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 export function TransactionFiltersBar({
@@ -28,6 +30,7 @@ export function TransactionFiltersBar({
   categories,
   paymentMethods,
   counterpartySuggestions = [],
+  counterpartyInputRef,
 }: TransactionFiltersBarProps) {
   const hasActiveFilters = Boolean(
     filters.year != null ||
@@ -237,15 +240,22 @@ export function TransactionFiltersBar({
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
+              ref={counterpartyInputRef}
               type="text"
               list="filter-counterparties-list"
               placeholder="Buscar origem..."
+              title="Focar busca (/)"
               value={filters.counterparty ?? ''}
               onChange={(e) =>
                 updateField('counterparty', e.target.value || undefined)
               }
-              className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-2.5 pl-8 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-7 pl-8 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
+            {!filters.counterparty && (
+              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded bg-slate-100 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-400 dark:bg-slate-800 dark:text-slate-500">
+                /
+              </kbd>
+            )}
             <datalist id="filter-counterparties-list">
               {counterpartySuggestions.map((item) => (
                 <option key={item} value={item} />
@@ -279,10 +289,14 @@ export function TransactionFiltersBar({
           <button
             type="button"
             onClick={onReset}
+            title="Limpar filtros (Alt+L)"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <FilterX className="h-3.5 w-3.5" />
-            Limpar filtros
+            <span>Limpar filtros</span>
+            <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              Alt+L
+            </kbd>
           </button>
         </div>
       )}

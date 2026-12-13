@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -12,6 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import { TransactionFiltersBar } from '../components/TransactionFiltersBar';
+import {
+  TALVY_SHORTCUT_EVENTS,
+  useShortcutListener,
+} from '../hooks/useGlobalShortcuts';
 import {
   deleteTransaction,
   duplicateTransactionNextMonth,
@@ -57,6 +61,8 @@ export function TransactionsPage({
   refreshTrigger = 0,
   onDataChanged,
 }: TransactionsPageProps) {
+  const counterpartyInputRef = useRef<HTMLInputElement>(null);
+
   const [filters, setFilters] = useState<TransactionFilters>(DEFAULT_FILTERS);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [counterparties, setCounterparties] = useState<string[]>([]);
@@ -70,6 +76,76 @@ export function TransactionsPage({
     const timer = window.setTimeout(() => setErrorMessage(null), 6000);
     return () => window.clearTimeout(timer);
   }, [errorMessage]);
+
+  const handleResetFilters = useCallback(() => {
+    setFilters((prev) => ({
+      sortBy: prev.sortBy ?? 'purchaseDate',
+      sortDir: prev.sortDir ?? 'desc',
+    }));
+  }, []);
+
+  const handleFocusSearch = useCallback(() => {
+    counterpartyInputRef.current?.focus();
+    counterpartyInputRef.current?.select();
+  }, []);
+
+  const handleStepMonth = useCallback(
+    (delta: -1 | 1) => {
+      const now = new Date();
+      const baseYear =
+        filters.year ??
+        (years.includes(now.getFullYear())
+          ? now.getFullYear()
+          : (years[years.length - 1] ?? now.getFullYear()));
+      const baseMonth = filters.month ?? now.getMonth() + 1;
+
+      let nextMonth = baseMonth + delta;
+      let nextYear = baseYear;
+
+      if (nextMonth < 1) {
+        if (!years.includes(baseYear - 1)) return;
+        nextMonth = 12;
+        nextYear = baseYear - 1;
+      } else if (nextMonth > 12) {
+        if (!years.includes(baseYear + 1)) return;
+        nextMonth = 1;
+        nextYear = baseYear + 1;
+      }
+
+      setFilters((prev) => ({
+        ...prev,
+        year: nextYear,
+        month: nextMonth,
+      }));
+    },
+    [filters.year, filters.month, years],
+  );
+
+  const handleCurrentPeriod = useCallback(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const targetYear = years.includes(currentYear)
+      ? currentYear
+      : (years[years.length - 1] ?? currentYear);
+
+    setFilters((prev) => ({
+      ...prev,
+      year: targetYear,
+      month: now.getMonth() + 1,
+    }));
+  }, [years]);
+
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.FOCUS_SEARCH, handleFocusSearch);
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.CLEAR_FILTERS, handleResetFilters);
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.PREV_MONTH,
+    useCallback(() => handleStepMonth(-1), [handleStepMonth]),
+  );
+  useShortcutListener(
+    TALVY_SHORTCUT_EVENTS.NEXT_MONTH,
+    useCallback(() => handleStepMonth(1), [handleStepMonth]),
+  );
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.CURRENT_PERIOD, handleCurrentPeriod);
 
   const accountMap = useMemo(() => {
     const map = new Map<number, Account>();
@@ -227,17 +303,13 @@ export function TransactionsPage({
       <TransactionFiltersBar
         filters={filters}
         onChange={setFilters}
-        onReset={() =>
-          setFilters({
-            sortBy: filters.sortBy ?? 'purchaseDate',
-            sortDir: filters.sortDir ?? 'desc',
-          })
-        }
+        onReset={handleResetFilters}
         years={years}
         accounts={accounts}
         categories={categories}
         paymentMethods={paymentMethods}
         counterpartySuggestions={counterparties}
+        counterpartyInputRef={counterpartyInputRef}
       />
 
       {/* Compact strip with filtered totals */}

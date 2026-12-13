@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, Loader2, Wallet, XCircle } from 'lucide-react';
 import {
   centsToInputString,
@@ -66,6 +66,8 @@ function AccountMonthStatusBadge({ row }: { row: MonthlyReconciliationRow }) {
 interface ExpectedBalanceCellProps {
   accountId: number;
   row: MonthlyReconciliationRow;
+  inputRef: (el: HTMLInputElement | null) => void;
+  onAdvanceNextPending: (currentMonth: number) => void;
   onSaved: () => Promise<void> | void;
   onError: (message: string) => void;
 }
@@ -73,6 +75,8 @@ interface ExpectedBalanceCellProps {
 function ExpectedBalanceCell({
   accountId,
   row,
+  inputRef,
+  onAdvanceNextPending,
   onSaved,
   onError,
 }: ExpectedBalanceCellProps) {
@@ -80,6 +84,7 @@ function ExpectedBalanceCell({
     row.expectedBalanceCents !== null ? centsToInputString(row.expectedBalanceCents) : '',
   );
   const [isSaving, setIsSaving] = useState(false);
+  const skipNextBlurRef = useRef(false);
 
   // Sync local input string whenever server data changes
   useEffect(() => {
@@ -89,6 +94,10 @@ function ExpectedBalanceCell({
   }, [row.expectedBalanceCents, row.yearMonth]);
 
   const commitChange = async () => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
     if (isSaving) return;
 
     const trimmed = draft.trim();
@@ -124,8 +133,10 @@ function ExpectedBalanceCell({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      event.currentTarget.blur();
+      // Focusing the next pending input triggers onBlur on this input to commit its value
+      onAdvanceNextPending(row.month);
     } else if (event.key === 'Escape') {
+      skipNextBlurRef.current = true;
       setDraft(
         row.expectedBalanceCents !== null ? centsToInputString(row.expectedBalanceCents) : '',
       );
@@ -140,6 +151,7 @@ function ExpectedBalanceCell({
           R$
         </span>
         <input
+          ref={inputRef}
           type="text"
           inputMode="decimal"
           aria-label={`Saldo esperado ${getMonthName(row.month)}`}
@@ -162,8 +174,32 @@ export function AccountReconciliationCard({
   onSaved,
   onError,
 }: AccountReconciliationCardProps) {
+  const monthInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
+
   const firstMonthOpening = account.months[0]?.openingCents ?? 0;
   const lastMonthClosing = account.months[account.months.length - 1]?.closingCents ?? 0;
+
+  const handleAdvanceNextPending = (currentMonth: number) => {
+    const nextPendingAfter = account.months.find(
+      (m) => m.month > currentMonth && m.expectedBalanceCents === null,
+    );
+    const targetRow =
+      nextPendingAfter ??
+      account.months.find(
+        (m) => m.month !== currentMonth && m.expectedBalanceCents === null,
+      );
+
+    if (targetRow) {
+      const nextInput = monthInputRefs.current[targetRow.month];
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.select();
+        return;
+      }
+    }
+
+    monthInputRefs.current[currentMonth]?.blur();
+  };
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -252,6 +288,14 @@ export function AccountReconciliationCard({
                   <ExpectedBalanceCell
                     accountId={account.accountId}
                     row={row}
+                    inputRef={(el) => {
+                      if (el) {
+                        monthInputRefs.current[row.month] = el;
+                      } else {
+                        delete monthInputRefs.current[row.month];
+                      }
+                    }}
+                    onAdvanceNextPending={handleAdvanceNextPending}
                     onSaved={onSaved}
                     onError={onError}
                   />

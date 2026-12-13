@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
   CreditCard,
+  Keyboard,
   LayoutDashboard,
   Moon,
   Plus,
@@ -11,7 +12,9 @@ import {
   TrendingUp,
   Vault,
 } from 'lucide-react';
+import { ShortcutsHelpModal } from './components/ShortcutsHelpModal';
 import { TransactionModal } from './components/TransactionModal';
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { apiRequest } from './lib/api';
 import { DashboardPage } from './pages/DashboardPage';
 import { InstallmentsPage } from './pages/InstallmentsPage';
@@ -50,9 +53,10 @@ export function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
 
-  // Global TransactionModal state
+  // Global modal states
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [transactionsRefreshTrigger, setTransactionsRefreshTrigger] = useState(0);
 
   // Sync theme class with document root and localStorage
@@ -70,17 +74,38 @@ export function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Keyboard shortcut Alt+T to toggle Dark/Light theme
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && event.key.toLowerCase() === 't') {
-        event.preventDefault();
-        toggleTheme();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleTheme]);
+  const handleOpenNewTransactionModal = useCallback(() => {
+    setEditingTransaction(null);
+    setIsTransactionModalOpen(true);
+  }, []);
+
+  const handleCloseTransactionModal = useCallback(() => {
+    setIsTransactionModalOpen(false);
+    setEditingTransaction(null);
+  }, []);
+
+  const handleToggleShortcutsHelp = useCallback(() => {
+    setIsShortcutsHelpOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseShortcutsHelp = useCallback(() => {
+    setIsShortcutsHelpOpen(false);
+  }, []);
+
+  const routeKeys = useMemo(() => NAV_ITEMS.map((item) => item.key), []);
+
+  useGlobalShortcuts({
+    routes: routeKeys,
+    activeRoute,
+    onNavigate: setActiveRoute,
+    onOpenNewTransaction: handleOpenNewTransactionModal,
+    onToggleTheme: toggleTheme,
+    isTransactionModalOpen,
+    onCloseTransactionModal: handleCloseTransactionModal,
+    isHelpModalOpen: isShortcutsHelpOpen,
+    onToggleHelpModal: handleToggleShortcutsHelp,
+    onCloseHelpModal: handleCloseShortcutsHelp,
+  });
 
   const loadYears = useCallback(async () => {
     try {
@@ -120,11 +145,6 @@ export function App() {
     }
   }, [activeRoute, loadLookups]);
 
-  const handleOpenNewTransactionModal = () => {
-    setEditingTransaction(null);
-    setIsTransactionModalOpen(true);
-  };
-
   const handleOpenEditTransactionModal = (tx: Transaction) => {
     setEditingTransaction(tx);
     setIsTransactionModalOpen(true);
@@ -154,32 +174,60 @@ export function App() {
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.map((item, index) => {
             const Icon = item.icon;
             const isActive = activeRoute === item.key;
+            const shortcutLabel = `Alt+${index + 1}`;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => setActiveRoute(item.key)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                title={`${item.label} (${shortcutLabel})`}
+                className={`group flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   isActive
                     ? 'bg-indigo-600 text-white'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </span>
+                <kbd
+                  className={`rounded px-1.5 py-0.5 font-mono-num text-[10px] transition-opacity ${
+                    isActive
+                      ? 'bg-indigo-500/70 text-indigo-100'
+                      : 'bg-slate-100 text-slate-400 opacity-0 group-hover:opacity-100 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {shortcutLabel}
+                </kbd>
               </button>
             );
           })}
         </nav>
 
-        <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
+        <div className="space-y-2.5 border-t border-slate-200 p-4 dark:border-slate-800">
           <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
             <span className="font-mono-num">talvy.db local • SQLite</span>
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleShortcutsHelp}
+            title="Atalhos de Teclado (?)"
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <span className="flex items-center gap-2">
+              <Keyboard className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+              Atalhos
+            </span>
+            <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              ?
+            </kbd>
+          </button>
 
           <button
             type="button"
@@ -210,10 +258,14 @@ export function App() {
           <button
             type="button"
             onClick={handleOpenNewTransactionModal}
-            className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+            title="Novo Lançamento (Alt+N)"
+            className="flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
           >
             <Plus className="h-4 w-4" />
             <span>Novo Lançamento</span>
+            <kbd className="rounded bg-indigo-500/80 px-1.5 py-0.5 font-mono-num text-[10px] text-indigo-100">
+              Alt+N
+            </kbd>
           </button>
         </header>
 
@@ -270,15 +322,18 @@ export function App() {
       {/* Global Transaction Modal */}
       <TransactionModal
         isOpen={isTransactionModalOpen}
-        onClose={() => {
-          setIsTransactionModalOpen(false);
-          setEditingTransaction(null);
-        }}
+        onClose={handleCloseTransactionModal}
         onSaved={handleTransactionSaved}
         accounts={accounts}
         categories={categories}
         paymentMethods={paymentMethods}
         editingTransaction={editingTransaction}
+      />
+
+      {/* Keyboard Shortcuts Help Modal */}
+      <ShortcutsHelpModal
+        isOpen={isShortcutsHelpOpen}
+        onClose={handleCloseShortcutsHelp}
       />
     </div>
   );

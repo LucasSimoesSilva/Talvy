@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -52,18 +52,21 @@ interface TransactionModalProps {
 const MODAL_TABS: Array<{
   key: ModalTabKey;
   label: string;
+  shortcut: string;
   icon: React.ComponentType<{ className?: string }>;
   activeClass: string;
 }> = [
   {
     key: 'expense',
     label: 'Despesa',
+    shortcut: 'Alt+Q',
     icon: ArrowUpRight,
     activeClass: 'bg-rose-600 text-white shadow-sm dark:bg-rose-600 dark:text-white',
   },
   {
     key: 'income',
     label: 'Receita',
+    shortcut: 'Alt+W',
     icon: ArrowDownLeft,
     activeClass:
       'bg-emerald-600 text-white shadow-sm dark:bg-emerald-600 dark:text-white',
@@ -71,6 +74,7 @@ const MODAL_TABS: Array<{
   {
     key: 'transfer',
     label: 'Transferência',
+    shortcut: 'Alt+E',
     icon: ArrowLeftRight,
     activeClass:
       'bg-indigo-600 text-white shadow-sm dark:bg-indigo-600 dark:text-white',
@@ -78,6 +82,7 @@ const MODAL_TABS: Array<{
   {
     key: 'investment',
     label: 'Investimento',
+    shortcut: 'Alt+R',
     icon: TrendingUp,
     activeClass: 'bg-amber-600 text-white shadow-sm dark:bg-amber-600 dark:text-white',
   },
@@ -92,6 +97,9 @@ export function TransactionModal({
   paymentMethods,
   editingTransaction,
 }: TransactionModalProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+
   const activeAccounts = useMemo(
     () => accounts.filter((acc) => acc.isActive === 1),
     [accounts],
@@ -193,6 +201,54 @@ export function TransactionModal({
     const timer = window.setTimeout(() => setErrorMessage(null), 6000);
     return () => window.clearTimeout(timer);
   }, [errorMessage]);
+
+  // Focus amount input when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setTimeout(() => {
+      amountInputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
+
+  // Keyboard shortcuts inside modal: Alt+Q/W/E/R to switch tabs, Ctrl/Cmd+Enter to submit
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const TAB_SHORTCUT_MAP: Record<string, ModalTabKey> = {
+      q: 'expense',
+      w: 'income',
+      e: 'transfer',
+      r: 'investment',
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isPureAlt = event.altKey && !event.ctrlKey && !event.metaKey;
+
+      if (isPureAlt) {
+        const targetTab = TAB_SHORTCUT_MAP[event.key.toLowerCase()];
+        if (targetTab && availableTabs.some((t) => t.key === targetTab)) {
+          event.preventDefault();
+          setActiveTab(targetTab);
+          setErrorMessage(null);
+        }
+        return;
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        const isDisabled =
+          submitting ||
+          (activeTab === 'investment' && activeInvestments.length === 0);
+        if (!isDisabled) {
+          event.preventDefault();
+          formRef.current?.requestSubmit();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, availableTabs, submitting, activeTab, activeInvestments.length]);
 
   // Load distinct counterparties and active investments when modal opens
   useEffect(() => {
@@ -576,6 +632,7 @@ export function TransactionModal({
           <button
             type="button"
             onClick={onClose}
+            title="Fechar (Esc)"
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             aria-label="Fechar modal"
           >
@@ -583,7 +640,7 @@ export function TransactionModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-6">
+        <form ref={formRef} onSubmit={handleSubmit} className="space-y-4 p-6">
           {/* Kind Tabs */}
           <div
             className={`grid gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-950 ${
@@ -597,18 +654,30 @@ export function TransactionModal({
                 <button
                   key={tab.key}
                   type="button"
+                  title={`${tab.label} (${tab.shortcut})`}
                   onClick={() => {
                     setActiveTab(tab.key);
                     setErrorMessage(null);
                   }}
-                  className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition ${
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1.5 text-sm font-medium transition ${
                     isSelected
                       ? tab.activeClass
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {tab.label}
+                  <span className="flex items-center gap-1.5">
+                    <Icon className="h-4 w-4" />
+                    <span>{tab.label}</span>
+                  </span>
+                  <kbd
+                    className={`font-mono-num text-[9px] leading-none ${
+                      isSelected
+                        ? 'text-white/80'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {tab.shortcut}
+                  </kbd>
                 </button>
               );
             })}
@@ -714,6 +783,7 @@ export function TransactionModal({
                     Valor (R$)
                   </label>
                   <input
+                    ref={amountInputRef}
                     type="text"
                     inputMode="decimal"
                     placeholder="0,00"
@@ -887,6 +957,7 @@ export function TransactionModal({
                     {isInstallment ? 'Valor Total (R$)' : 'Valor (R$)'}
                   </label>
                   <input
+                    ref={amountInputRef}
                     type="text"
                     inputMode="decimal"
                     placeholder="0,00"
@@ -1100,23 +1171,29 @@ export function TransactionModal({
             </button>
             <button
               type="submit"
+              title="Salvar (Ctrl+Enter)"
               disabled={
                 submitting ||
                 (activeTab === 'investment' && activeInvestments.length === 0)
               }
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
             >
-              {submitting
-                ? 'Salvando...'
-                : editingTransaction
-                  ? 'Salvar Alterações'
-                  : activeTab === 'investment'
-                    ? investmentDirection === 'contribution'
-                      ? 'Registrar Aporte'
-                      : 'Registrar Resgate'
-                    : isInstallment
-                      ? `Criar ${totalInstallments} Parcelas`
-                      : 'Salvar Lançamento'}
+              <span>
+                {submitting
+                  ? 'Salvando...'
+                  : editingTransaction
+                    ? 'Salvar Alterações'
+                    : activeTab === 'investment'
+                      ? investmentDirection === 'contribution'
+                        ? 'Registrar Aporte'
+                        : 'Registrar Resgate'
+                      : isInstallment
+                        ? `Criar ${totalInstallments} Parcelas`
+                        : 'Salvar Lançamento'}
+              </span>
+              <kbd className="rounded bg-indigo-500/80 px-1.5 py-0.5 font-mono-num text-[10px] text-indigo-100">
+                Ctrl+Enter
+              </kbd>
             </button>
           </div>
         </form>
