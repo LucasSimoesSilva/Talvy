@@ -177,3 +177,144 @@ export interface UpsertReconciliationResult {
   expectedBalanceCents: number | null;
   notes: string | null;
 }
+
+export type InvestmentStatus = 'active' | 'closed';
+export type InvestmentMovementType = 'contribution' | 'redemption' | 'balance_update';
+
+export interface InvestmentMovementItem {
+  id: number;
+  investmentId: number;
+  type: InvestmentMovementType;
+  amountCents: number;
+  date: string;
+  yearMonth: string;
+  accountId: number | null;
+  accountName: string | null;
+  notes: string | null;
+}
+
+export interface EnrichedInvestment {
+  id: number;
+  name: string;
+  accountId: number;
+  accountName: string;
+  accountColor: string;
+  initialContributedCents: number;
+  initialBalanceCents: number;
+  startDate: string;
+  maturityDate: string | null;
+  status: InvestmentStatus;
+  notes: string | null;
+  totalContributedCents: number;
+  totalRedeemedCents: number;
+  currentBalanceCents: number;
+  totalProfitCents: number;
+  profitPercent: number;
+  monthlyYieldCents: number;
+  movements: InvestmentMovementItem[];
+}
+
+export interface InvestmentPortfolioResponse {
+  targetYearMonth: string;
+  summary: {
+    activeCurrentBalanceCents: number;
+    activeTotalContributedCents: number;
+    activeTotalProfitCents: number;
+    activeProfitPercent: number;
+    allTimeTotalContributedCents: number;
+    allTimeTotalProfitCents: number;
+    allTimeProfitPercent: number;
+    monthlyYieldCents: number;
+  };
+  investments: EnrichedInvestment[];
+}
+
+export interface CreateInvestmentPayload {
+  name: string;
+  accountId: number;
+  initialContributedCents?: number;
+  initialBalanceCents?: number;
+  startDate: string;
+  maturityDate?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateInvestmentPayload {
+  name?: string;
+  accountId?: number;
+  initialContributedCents?: number;
+  initialBalanceCents?: number;
+  startDate?: string;
+  maturityDate?: string | null;
+  status?: InvestmentStatus;
+  notes?: string | null;
+}
+
+export interface RecordInvestmentMovementPayload {
+  type: InvestmentMovementType;
+  amountCents: number;
+  date: string;
+  yearMonth?: string;
+  accountId?: number | null;
+  closeAsset?: boolean;
+  notes?: string | null;
+}
+
+export type DateBasis = 'billingMonth' | 'purchaseDate';
+
+export interface DashboardKpis {
+  accountsBalanceCents: number;
+  investedBalanceCents: number;
+  investedProfitCents: number;
+  investedProfitPercent: number;
+  monthlyIncomeCents: number;
+  monthlyExpenseCents: number;
+  monthlyNetCents: number;
+  savingsRatePercent: number;
+}
+
+export interface CategoryMonthlyPoint {
+  month: number;
+  yearMonth: string;
+  amountCents: number;
+  sharePercent: number;
+}
+
+export interface DashboardCategorySeries {
+  categoryId: number;
+  categoryName: string;
+  categoryColor: string;
+  kind: 'expense' | 'income';
+  annualTotalCents: number;
+  annualSharePercent: number;
+  months: CategoryMonthlyPoint[];
+}
+
+export interface DashboardAccountCard {
+  accountId: number;
+  accountName: string;
+  accountType: AccountType;
+  accountColor: string;
+  openingCents: number;
+  netChangeCents: number;
+  expenseCents: number;
+  closingCents: number;
+  expectedBalanceCents: number | null;
+  differenceCents: number | null;
+  status: ReconciliationStatus;
+}
+
+export interface DashboardResponse {
+  year: number;
+  month: number;
+  yearMonth: string;
+  basis: DateBasis;
+  kpis: DashboardKpis;
+  monthlyTotals: {
+    expenseCents: number[];
+    incomeCents: number[];
+  };
+  expenseCategories: DashboardCategorySeries[];
+  incomeCategories: DashboardCategorySeries[];
+  accountCards: DashboardAccountCard[];
+}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
-  CalendarPlus,
   CheckCircle2,
   CreditCard,
   LayoutDashboard,
@@ -13,8 +12,10 @@ import {
   Vault,
 } from 'lucide-react';
 import { TransactionModal } from './components/TransactionModal';
-import { apiRequest, MONTHS_PT } from './lib/api';
+import { apiRequest } from './lib/api';
+import { DashboardPage } from './pages/DashboardPage';
 import { InstallmentsPage } from './pages/InstallmentsPage';
+import { InvestmentsPage } from './pages/InvestmentsPage';
 import { ReconciliationPage } from './pages/ReconciliationPage';
 import { Settings } from './pages/Settings';
 import { TransactionsPage } from './pages/TransactionsPage';
@@ -36,17 +37,13 @@ const NAV_ITEMS: Array<{ key: RouteKey; label: string; icon: typeof LayoutDashbo
 ];
 
 export function App() {
-  const [activeRoute, setActiveRoute] = useState<RouteKey>('transactions');
+  const [activeRoute, setActiveRoute] = useState<RouteKey>('dashboard');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('talvy-theme');
     return saved === 'light' ? 'light' : 'dark';
   });
 
-  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
-  const [years, setYears] = useState<number[]>([2026]);
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
-  const [isAddingYear, setIsAddingYear] = useState(false);
-  const [newYearInput, setNewYearInput] = useState('');
+  const [years, setYears] = useState<number[]>(() => [new Date().getFullYear()]);
 
   // Shared lookup entities for TransactionModal and pages
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -90,7 +87,6 @@ export function App() {
       const data = await apiRequest<number[]>('/api/years');
       if (data.length > 0) {
         setYears(data);
-        setSelectedYear((prev) => (data.includes(prev) ? prev : data[data.length - 1]));
       }
     } catch {
       // Keep fallback year if server is still starting
@@ -123,21 +119,6 @@ export function App() {
       loadLookups();
     }
   }, [activeRoute, loadLookups]);
-
-  const handleCreateYear = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const parsed = Number.parseInt(newYearInput, 10);
-    if (Number.isNaN(parsed) || parsed < 2000 || parsed > 2100) return;
-
-    const result = await apiRequest<{ year: number; years: number[] }>('/api/years', {
-      method: 'POST',
-      body: JSON.stringify({ year: parsed }),
-    });
-    setYears(result.years);
-    setSelectedYear(result.year);
-    setNewYearInput('');
-    setIsAddingYear(false);
-  };
 
   const handleOpenNewTransactionModal = () => {
     setEditingTransaction(null);
@@ -226,88 +207,24 @@ export function App() {
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-6 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
           <h2 className="text-lg font-semibold tracking-tight">{currentNav.label}</h2>
 
-          <div className="flex items-center gap-2.5">
-            {/* Global Month Selector */}
-            <select
-              aria-label="Mês"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {MONTHS_PT.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-
-            {/* Dynamic Year Selector */}
-            <select
-              aria-label="Ano"
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className="font-mono-num h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-
-            {isAddingYear ? (
-              <form onSubmit={handleCreateYear} className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={2000}
-                  max={2100}
-                  placeholder="2027"
-                  value={newYearInput}
-                  onChange={(e) => setNewYearInput(e.target.value)}
-                  className="font-mono-num h-9 w-24 rounded-lg border border-slate-200 bg-white px-2.5 text-sm focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950"
-                  autoFocus
-                />
-                <button
-                  type="submit"
-                  className="h-9 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500"
-                >
-                  Salvar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingYear(false)}
-                  className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-800 dark:hover:bg-slate-800"
-                >
-                  Cancelar
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setNewYearInput(String(Math.max(...years) + 1));
-                  setIsAddingYear(true);
-                }}
-                className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <CalendarPlus className="h-3.5 w-3.5" />
-                <span>Novo Ano</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleOpenNewTransactionModal}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Novo Lançamento</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleOpenNewTransactionModal}
+            className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Novo Lançamento</span>
+          </button>
         </header>
 
         <main className="flex-1 p-6">
-          {activeRoute === 'transactions' ? (
+          {activeRoute === 'dashboard' ? (
+            <DashboardPage
+              years={years}
+              onYearsChanged={loadYears}
+              refreshTrigger={transactionsRefreshTrigger}
+            />
+          ) : activeRoute === 'transactions' ? (
             <TransactionsPage
               years={years}
               accounts={accounts}
@@ -328,21 +245,24 @@ export function App() {
             />
           ) : activeRoute === 'reconciliation' ? (
             <ReconciliationPage
-              selectedYear={selectedYear}
+              years={years}
+              onYearsChanged={loadYears}
               refreshTrigger={transactionsRefreshTrigger}
             />
-          ) : activeRoute === 'settings' ? (
+          ) : activeRoute === 'investments' ? (
+            <InvestmentsPage
+              years={years}
+              accounts={accounts}
+              refreshTrigger={transactionsRefreshTrigger}
+              onDataChanged={loadYears}
+            />
+          ) : (
             <Settings
               onYearsChanged={() => {
                 loadYears();
                 loadLookups();
               }}
             />
-          ) : (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-              {currentNav.label} — {MONTHS_PT.find((m) => m.value === selectedMonth)?.label}{' '}
-              <span className="font-mono-num">{selectedYear}</span>
-            </div>
           )}
         </main>
       </div>

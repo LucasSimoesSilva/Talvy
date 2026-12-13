@@ -11,6 +11,8 @@ import { transactionRoutes } from './routes/transactions.js';
 import { installmentRoutes } from './routes/installments.js';
 import { reconciliationRoutes } from './routes/reconciliations.js';
 import { DomainValidationError } from './services/transaction.service.js';
+import { investmentRoutes } from './routes/investments.js';
+import { dashboardRoutes } from './routes/dashboard.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -104,6 +106,8 @@ async function bootstrap(): Promise<void> {
   await app.register(transactionRoutes, { prefix: '/api/transactions' });
   await app.register(installmentRoutes, { prefix: '/api/installments' });
   await app.register(reconciliationRoutes, { prefix: '/api/reconciliations' });
+  await app.register(investmentRoutes, { prefix: '/api/investments' });
+  await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
 
   await app.listen({ port: PORT, host: HOST });
 }

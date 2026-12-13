@@ -1,15 +1,21 @@
 import type {
   CreateInstallmentGroupPayload,
+  CreateInvestmentPayload,
+  EnrichedInvestment,
   InstallmentGroup,
+  InvestmentPortfolioResponse,
+  RecordInvestmentMovementPayload,
   Transaction,
   TransactionFilters,
   TransactionPayload,
   UpdateInstallmentGroupPayload,
+  UpdateInvestmentPayload,
   UpsertReconciliationPayload,
   UpsertReconciliationResult,
   YearlyReconciliationResponse,
+  DashboardResponse,
+  DateBasis,
 } from '../types';
-
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
   const hasBody = options?.body !== undefined;
 
@@ -167,4 +173,76 @@ export function upsertMonthlyReconciliation(
     method: 'PUT',
     body: JSON.stringify(payload),
   });
+}
+
+export function fetchInvestments(params?: {
+  year?: number;
+  month?: number;
+  yearMonth?: string;
+}): Promise<InvestmentPortfolioResponse> {
+  const search = new URLSearchParams();
+  if (params?.yearMonth) {
+    search.set('yearMonth', params.yearMonth);
+  } else {
+    if (params?.year != null) search.set('year', String(params.year));
+    if (params?.month != null) search.set('month', String(params.month));
+  }
+  const qs = search.toString();
+  return apiRequest<InvestmentPortfolioResponse>(
+    qs ? `/api/investments?${qs}` : '/api/investments',
+  );
+}
+
+export function createInvestment(
+  payload: CreateInvestmentPayload,
+): Promise<EnrichedInvestment> {
+  return apiRequest<EnrichedInvestment>('/api/investments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateInvestment(
+  id: number,
+  payload: UpdateInvestmentPayload,
+): Promise<EnrichedInvestment> {
+  return apiRequest<EnrichedInvestment>(`/api/investments/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function recordInvestmentMovement(
+  investmentId: number,
+  payload: RecordInvestmentMovementPayload,
+): Promise<EnrichedInvestment> {
+  return apiRequest<EnrichedInvestment>(`/api/investments/${investmentId}/movements`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteInvestmentMovement(
+  investmentId: number,
+  movementId: number,
+): Promise<EnrichedInvestment> {
+  return apiRequest<EnrichedInvestment>(
+    `/api/investments/${investmentId}/movements/${movementId}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function fetchDashboardSummary(params: {
+  year: number;
+  month: number;
+  basis: DateBasis;
+}): Promise<DashboardResponse> {
+  const search = new URLSearchParams({
+    year: String(params.year),
+    month: String(params.month),
+    basis: params.basis,
+  });
+  return apiRequest<DashboardResponse>(`/api/dashboard?${search.toString()}`);
 }

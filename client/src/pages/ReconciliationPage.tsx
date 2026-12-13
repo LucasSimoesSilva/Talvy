@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock, Layers, X, XCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  CalendarPlus,
+  CheckCircle2,
+  Clock,
+  Layers,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { AccountReconciliationCard } from '../components/AccountReconciliationCard';
 import {
+  apiRequest,
   fetchYearlyReconciliation,
   formatBrlFromCents,
   MONTHS_PT,
@@ -12,7 +21,8 @@ import type {
 } from '../types';
 
 interface ReconciliationPageProps {
-  selectedYear: number;
+  years: number[];
+  onYearsChanged: () => Promise<void> | void;
   refreshTrigger?: number;
 }
 
@@ -55,31 +65,57 @@ function StatusBadge({ row }: { row: MonthlyReconciliationRow }) {
 }
 
 export function ReconciliationPage({
-  selectedYear,
+  years,
+  onYearsChanged,
   refreshTrigger = 0,
 }: ReconciliationPageProps) {
+  const [selectedYear, setSelectedYear] = useState<number>(() => {
+    const currentYear = new Date().getFullYear();
+    if (years.includes(currentYear)) return currentYear;
+    return years[years.length - 1] ?? currentYear;
+  });
+
+  const [isAddingYear, setIsAddingYear] = useState(false);
+  const [newYearInput, setNewYearInput] = useState('');
+  const [savingYear, setSavingYear] = useState(false);
+
   const [data, setData] = useState<YearlyReconciliationResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const loadReconciliation = useCallback(async (showSpinner = true) => {
-    if (showSpinner) {
-      setIsLoading(true);
-    }
-    try {
-      const response = await fetchYearlyReconciliation(selectedYear);
-      setData(response);
-      setErrorMessage(null);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Erro ao carregar dados de checagem bancária.',
+  // Keep selectedYear valid when discovered years list updates
+  useEffect(() => {
+    if (years.length > 0 && !years.includes(selectedYear)) {
+      const currentYear = new Date().getFullYear();
+      setSelectedYear(
+        years.includes(currentYear) ? currentYear : years[years.length - 1],
       );
-    } finally {
-      if (showSpinner) {
-        setIsLoading(false);
-      }
     }
-  }, [selectedYear]);
+  }, [years, selectedYear]);
+
+  const loadReconciliation = useCallback(
+    async (showSpinner = true) => {
+      if (showSpinner) {
+        setIsLoading(true);
+      }
+      try {
+        const response = await fetchYearlyReconciliation(selectedYear);
+        setData(response);
+        setErrorMessage(null);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao carregar dados de checagem bancária.',
+        );
+      } finally {
+        if (showSpinner) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [selectedYear],
+  );
 
   useEffect(() => {
     loadReconciliation(true);
@@ -98,12 +134,105 @@ export function ReconciliationPage({
     await loadReconciliation(false);
   }, [loadReconciliation]);
 
+  async function handleCreateYear(event: React.FormEvent) {
+    event.preventDefault();
+    const parsed = Number.parseInt(newYearInput, 10);
+    if (Number.isNaN(parsed) || parsed < 2000 || parsed > 2100) {
+      setErrorMessage('Informe um ano válido entre 2000 e 2100.');
+      return;
+    }
+
+    try {
+      setSavingYear(true);
+      const result = await apiRequest<{ year: number; years: number[] }>('/api/years', {
+        method: 'POST',
+        body: JSON.stringify({ year: parsed }),
+      });
+      setSelectedYear(result.year);
+      setNewYearInput('');
+      setIsAddingYear(false);
+      await onYearsChanged();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Não foi possível adicionar o ano.',
+      );
+    } finally {
+      setSavingYear(false);
+    }
+  }
+
   const unifiedMonths = data?.unified.months ?? [];
   const firstMonthOpening = unifiedMonths[0]?.openingCents ?? 0;
   const lastMonthClosing = unifiedMonths[unifiedMonths.length - 1]?.closingCents ?? 0;
 
   return (
     <div className="space-y-6">
+      {/* Page Year Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+          Exercício:{' '}
+          <span className="font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+            {selectedYear}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Ano da checagem"
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(Number(e.target.value))}
+            className="font-mono-num h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+          >
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+
+          {isAddingYear ? (
+            <form onSubmit={handleCreateYear} className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={2000}
+                max={2100}
+                placeholder="2027"
+                value={newYearInput}
+                onChange={(e) => setNewYearInput(e.target.value)}
+                className="font-mono-num h-9 w-24 rounded-lg border border-slate-200 bg-white px-2.5 text-sm focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950"
+                autoFocus
+              />
+              <button
+                type="submit"
+                disabled={savingYear}
+                className="h-9 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {savingYear ? '...' : 'Salvar'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAddingYear(false)}
+                className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-800 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setNewYearInput(String(Math.max(...years) + 1));
+                setIsAddingYear(true);
+              }}
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" />
+              <span>Novo Ano</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Consolidated 12-Month Unified Summary */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
