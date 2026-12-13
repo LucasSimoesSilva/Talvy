@@ -5,6 +5,9 @@ import type {
   TransactionFilters,
   TransactionPayload,
   UpdateInstallmentGroupPayload,
+  UpsertReconciliationPayload,
+  UpsertReconciliationResult,
+  YearlyReconciliationResponse,
 } from '../types';
 
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
@@ -151,4 +154,17 @@ export function deleteInstallmentGroup(id: number): Promise<{ id: number }> {
   return apiRequest<{ id: number }>(`/api/installments/${id}`, {
     method: 'DELETE',
   });
-} 
+}
+
+export function fetchYearlyReconciliation(year: number): Promise<YearlyReconciliationResponse> {
+  return apiRequest<YearlyReconciliationResponse>(`/api/reconciliations?year=${year}`);
+}
+
+export function upsertMonthlyReconciliation(
+  payload: UpsertReconciliationPayload,
+): Promise<UpsertReconciliationResult> {
+  return apiRequest<UpsertReconciliationResult>('/api/reconciliations', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}

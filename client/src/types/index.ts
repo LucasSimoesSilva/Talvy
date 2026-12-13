@@ -126,3 +126,54 @@ export interface UpdateInstallmentGroupPayload {
   categoryId?: number;
   paymentMethodId?: number;
 }
+
+export type ReconciliationStatus = 'CERTO' | 'ERRADO' | 'PENDENTE';
+
+export interface MonthlyReconciliationRow {
+  month: number;
+  yearMonth: string;
+  openingCents: number;
+  netChangeCents: number;
+  expenseCents: number;
+  closingCents: number;
+  expectedBalanceCents: number | null;
+  differenceCents: number | null;
+  status: ReconciliationStatus;
+  notes: string | null;
+}
+
+export interface AccountReconciliationSummary {
+  accountId: number;
+  accountName: string;
+  accountType: AccountType;
+  accountColor: string;
+  initialYear: number;
+  initialBalanceCents: number;
+  annualNetChangeCents: number;
+  annualExpenseCents: number;
+  months: MonthlyReconciliationRow[];
+}
+
+export interface YearlyReconciliationResponse {
+  year: number;
+  unified: {
+    months: MonthlyReconciliationRow[];
+    annualNetChangeCents: number;
+    annualExpenseCents: number;
+  };
+  accounts: AccountReconciliationSummary[];
+}
+
+export interface UpsertReconciliationPayload {
+  accountId: number;
+  yearMonth: string;
+  expectedBalanceCents: number | null;
+  notes?: string | null;
+}
+
+export interface UpsertReconciliationResult {
+  accountId: number;
+  yearMonth: string;
+  expectedBalanceCents: number | null;
+  notes: string | null;
+}

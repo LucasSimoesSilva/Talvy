@@ -15,6 +15,7 @@ import {
 import { TransactionModal } from './components/TransactionModal';
 import { apiRequest, MONTHS_PT } from './lib/api';
 import { InstallmentsPage } from './pages/InstallmentsPage';
+import { ReconciliationPage } from './pages/ReconciliationPage';
 import { Settings } from './pages/Settings';
 import { TransactionsPage } from './pages/TransactionsPage';
 import type {
@@ -324,6 +325,11 @@ export function App() {
               onEditTransaction={handleOpenEditTransactionModal}
               refreshTrigger={transactionsRefreshTrigger}
               onDataChanged={loadYears}
+            />
+          ) : activeRoute === 'reconciliation' ? (
+            <ReconciliationPage
+              selectedYear={selectedYear}
+              refreshTrigger={transactionsRefreshTrigger}
             />
           ) : activeRoute === 'settings' ? (
             <Settings
