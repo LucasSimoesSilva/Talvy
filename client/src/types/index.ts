@@ -39,6 +39,7 @@ export interface PaymentMethod {
 export type TransactionKind = 'income' | 'expense' | 'transfer';
 export type TransactionSortField = 'purchaseDate' | 'billingMonth' | 'counterparty' | 'amountCents';
 export type SortDirection = 'asc' | 'desc';
+export type CategoryFilterValue = number | 'transfer';
 
 export interface Transaction {
   id: number;
@@ -61,7 +62,7 @@ export interface TransactionFilters {
   year?: number;
   month?: number;
   accountId?: number;
-  categoryId?: number;
+  categoryId?: CategoryFilterValue;
   paymentMethodId?: number;
   kind?: TransactionKind;
   billingMonth?: string;

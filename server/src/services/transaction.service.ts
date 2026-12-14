@@ -5,12 +5,13 @@ import { accounts, categories, paymentMethods, transactions } from '../db/schema
 export type TransactionKind = 'income' | 'expense' | 'transfer';
 export type TransactionSortField = 'purchaseDate' | 'billingMonth' | 'counterparty' | 'amountCents';
 export type SortDirection = 'asc' | 'desc';
+export type CategoryFilterValue = number | 'transfer';
 
 export interface TransactionFilters {
     year?: number | undefined;
     month?: number | undefined;
     accountId?: number | undefined;
-    categoryId?: number | undefined;
+    categoryId?: number | 'transfer' | undefined;
     paymentMethodId?: number | undefined;
     kind?: TransactionKind | undefined;
     billingMonth?: string | undefined;
@@ -221,7 +222,9 @@ export function listTransactions(filters: TransactionFilters) {
         }
     }
 
-    if (filters.categoryId != null) {
+    if (filters.categoryId === 'transfer') {
+        conditions.push(eq(transactions.kind, 'transfer'));
+    } else if (filters.categoryId != null) {
         conditions.push(eq(transactions.categoryId, filters.categoryId));
     }
 

@@ -20,7 +20,7 @@ const listQuerySchema = z.object({
     year: z.coerce.number().int().min(1900).max(2200).optional(),
     month: z.coerce.number().int().min(1).max(12).optional(),
     accountId: z.coerce.number().int().positive().optional(),
-    categoryId: z.coerce.number().int().positive().optional(),
+    categoryId: z.union([z.literal('transfer'), z.coerce.number().int().positive()]).optional(),
     paymentMethodId: z.coerce.number().int().positive().optional(),
     kind: z.enum(['income', 'expense', 'transfer']).optional(),
     billingMonth: z.string().regex(yearMonthRegex).optional(),

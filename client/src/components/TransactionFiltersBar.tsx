@@ -137,15 +137,21 @@ export function TransactionFiltersBar({
           </label>
           <select
             value={filters.categoryId ?? ''}
-            onChange={(e) =>
+            onChange={(e) => {
+              const value = e.target.value;
               updateField(
                 'categoryId',
-                e.target.value === '' ? undefined : Number(e.target.value),
-              )
-            }
+                value === ''
+                  ? undefined
+                  : value === 'transfer'
+                    ? 'transfer'
+                    : Number(value),
+              );
+            }}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           >
             <option value="">Todas as Categorias</option>
+            <option value="transfer">Transferência</option>
             {categories.map((cat) => (
               <option key={cat.id} value={cat.id}>
                 {cat.name}

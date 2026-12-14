@@ -22,8 +22,8 @@ const DEFAULT_CATEGORIES: Array<{
   color: string;
 }> = [
   { name: 'Salário', type: 'income', color: '#10b981' },
-  { name: 'Reembolso', type: 'both', color: '#06b6d4' },
-  { name: 'Alimentos', type: 'expense', color: '#f59e0b' },
+  { name: 'Reembolso', type: 'income', color: '#06b6d4' },
+  { name: 'Mercado', type: 'expense', color: '#f59e0b' },
   { name: 'Refeição', type: 'expense', color: '#fb923c' },
   { name: 'Lanche', type: 'expense', color: '#eab308' },
   { name: 'Faculdade', type: 'expense', color: '#6366f1' },
@@ -31,15 +31,11 @@ const DEFAULT_CATEGORIES: Array<{
   { name: 'Transporte', type: 'expense', color: '#0ea5e9' },
   { name: 'Lazer', type: 'expense', color: '#a855f7' },
   { name: 'Jogos', type: 'expense', color: '#8b5cf6' },
-  { name: 'Internet', type: 'expense', color: '#3b82f6' },
   { name: 'Pessoal', type: 'expense', color: '#ec4899' },
   { name: 'Presente', type: 'expense', color: '#d946ef' },
   { name: 'Bebida', type: 'expense', color: '#14b8a6' },
   { name: 'Doação', type: 'expense', color: '#22c55e' },
-  { name: 'Dívida', type: 'expense', color: '#ef4444' },
-  { name: 'Empréstimo', type: 'expense', color: '#dc2626' },
-  { name: 'Esporte', type: 'expense', color: '#84cc16' },
-  { name: 'Doce', type: 'expense', color: '#f472b6' },
+  { name: 'Devolução', type: 'expense', color: '#ef4444' },
   { name: 'Cabelo', type: 'expense', color: '#78716c' },
 ];
 
