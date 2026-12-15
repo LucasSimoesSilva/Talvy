@@ -1,4 +1,4 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { accounts, investmentMovements, investments } from '../db/schema.js';
 import { DomainValidationError } from './transaction.service.js';
@@ -503,6 +503,31 @@ export function recordInvestmentMovement(
 
   const resolvedYearMonth = input.yearMonth ?? input.date.slice(0, 7);
   const normalizedNotes = input.notes?.trim() ? input.notes.trim() : null;
+
+  // Keep only the most recent balance snapshot per asset and month
+  if (input.type === 'balance_update') {
+    db.delete(investmentMovements)
+      .where(
+        and(
+          eq(investmentMovements.investmentId, investmentId),
+          eq(investmentMovements.type, 'balance_update'),
+          eq(investmentMovements.yearMonth, resolvedYearMonth),
+        ),
+      )
+      .run();
+  }
+
+  db.insert(investmentMovements)
+    .values({
+      investmentId,
+      type: input.type,
+      amountCents: input.amountCents,
+      date: input.date,
+      yearMonth: resolvedYearMonth,
+      accountId: resolvedAccountId,
+      notes: normalizedNotes,
+    })
+    .run();
 
   db.insert(investmentMovements)
     .values({

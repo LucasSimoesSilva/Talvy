@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
   ArrowDownLeft,
   ArrowUpRight,
   History,
+  MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -42,6 +44,10 @@ function formatIsoDateBr(isoDate: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
   const [y, m, d] = isoDate.split('-');
   return `${d}/${m}/${y}`;
+}
+
+function formatCentsToInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
 }
 
 function formatSignedCents(cents: number): string {
@@ -109,6 +115,10 @@ export function InvestmentsPage({
   const [activeTab, setActiveTab] = useState<InvestmentStatus>('active');
   const [pageError, setPageError] = useState<string | null>(null);
 
+  // Row secondary actions menu state (•••)
+  const [openMenuAssetId, setOpenMenuAssetId] = useState<number | null>(null);
+  const openMenuContainerRef = useRef<HTMLDivElement | null>(null);
+
   // Create Investment Modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -121,6 +131,18 @@ export function InvestmentsPage({
   const [newNotes, setNewNotes] = useState('');
   const [creatingAsset, setCreatingAsset] = useState(false);
   const [createModalError, setCreateModalError] = useState<string | null>(null);
+
+  // Edit Investment Modal state
+  const [editingAsset, setEditingAsset] = useState<EnrichedInvestment | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editAccountId, setEditAccountId] = useState<number>(0);
+  const [editInitialContributed, setEditInitialContributed] = useState('');
+  const [editInitialBalance, setEditInitialBalance] = useState('');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editMaturityDate, setEditMaturityDate] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [updatingAsset, setUpdatingAsset] = useState(false);
+  const [editModalError, setEditModalError] = useState<string | null>(null);
 
   // Inline Movement Modal state (+ Aportar / - Resgatar / Atualizar Saldo)
   const [movementModalState, setMovementModalState] = useState<{
@@ -139,6 +161,33 @@ export function InvestmentsPage({
   const [historyAssetId, setHistoryAssetId] = useState<number | null>(null);
   const [deletingMovementId, setDeletingMovementId] = useState<number | null>(null);
   const [togglingStatusId, setTogglingStatusId] = useState<number | null>(null);
+
+  // Close secondary actions menu on outside click or Escape
+  useEffect(() => {
+    if (openMenuAssetId === null) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        openMenuContainerRef.current &&
+        !openMenuContainerRef.current.contains(event.target as Node)
+      ) {
+        setOpenMenuAssetId(null);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOpenMenuAssetId(null);
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuAssetId]);
 
   // Keep selectedYear valid when discovered years list updates
   useEffect(() => {
@@ -163,6 +212,12 @@ export function InvestmentsPage({
     const timer = window.setTimeout(() => setCreateModalError(null), 6000);
     return () => window.clearTimeout(timer);
   }, [createModalError]);
+
+  useEffect(() => {
+    if (!editModalError) return;
+    const timer = window.setTimeout(() => setEditModalError(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [editModalError]);
 
   useEffect(() => {
     if (!movModalError) return;
@@ -275,15 +330,76 @@ export function InvestmentsPage({
     }
   }
 
+  function openEditModal(asset: EnrichedInvestment) {
+    setOpenMenuAssetId(null);
+    setEditModalError(null);
+    setEditingAsset(asset);
+    setEditName(asset.name);
+    setEditAccountId(asset.accountId);
+    setEditInitialContributed(formatCentsToInput(asset.initialContributedCents));
+    setEditInitialBalance(formatCentsToInput(asset.initialBalanceCents));
+    setEditStartDate(asset.startDate);
+    setEditMaturityDate(asset.maturityDate ?? '');
+    setEditNotes(asset.notes ?? '');
+  }
+
+  async function handleUpdateAsset(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editingAsset) return;
+    setEditModalError(null);
+
+    if (!editName.trim()) {
+      setEditModalError('Informe o nome do investimento.');
+      return;
+    }
+    if (!editAccountId) {
+      setEditModalError('Selecione a conta bancária vinculada.');
+      return;
+    }
+
+    const contributedCents = parseBrlInputToCents(editInitialContributed);
+    const balanceCents = parseBrlInputToCents(editInitialBalance);
+
+    if (contributedCents < 0 || balanceCents < 0) {
+      setEditModalError('Os valores iniciais não podem ser negativos.');
+      return;
+    }
+
+    try {
+      setUpdatingAsset(true);
+      await updateInvestment(editingAsset.id, {
+        name: editName.trim(),
+        accountId: editAccountId,
+        initialContributedCents: contributedCents,
+        initialBalanceCents: balanceCents,
+        startDate: editStartDate,
+        maturityDate: editMaturityDate.trim() || null,
+        notes: editNotes.trim() || null,
+      });
+      setEditingAsset(null);
+      await loadPortfolio();
+      onDataChanged();
+    } catch (err) {
+      setEditModalError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível atualizar o investimento.',
+      );
+    } finally {
+      setUpdatingAsset(false);
+    }
+  }
+
   function openMovementModal(
     asset: EnrichedInvestment,
     type: InvestmentMovementType,
   ) {
+    setOpenMenuAssetId(null);
     setMovModalError(null);
     setMovementModalState({ asset, type });
     setMovAmountInput(
       type === 'balance_update'
-        ? (asset.currentBalanceCents / 100).toFixed(2).replace('.', ',')
+        ? formatCentsToInput(asset.currentBalanceCents)
         : '',
     );
     setMovDate(getTodayIsoDate());
@@ -336,6 +452,7 @@ export function InvestmentsPage({
   }
 
   async function handleToggleAssetStatus(asset: EnrichedInvestment) {
+    setOpenMenuAssetId(null);
     const nextStatus: InvestmentStatus =
       asset.status === 'active' ? 'closed' : 'active';
     try {
@@ -519,7 +636,7 @@ export function InvestmentsPage({
       </div>
 
       {/* Assets Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             Carregando investimentos...
@@ -534,8 +651,8 @@ export function InvestmentsPage({
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                  <th className="px-4 py-3">Ativo</th>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                  <th className="rounded-tl-xl px-4 py-3">Ativo</th>
                   <th className="px-4 py-3">Banco/Conta</th>
                   <th className="px-4 py-3">Vencimento/Liquidez</th>
                   <th className="px-4 py-3 text-right">Aporte Acumulado</th>
@@ -544,13 +661,14 @@ export function InvestmentsPage({
                   <th className="px-4 py-3 text-right">
                     Rendimento ({selectedMonthLabel.slice(0, 3)}/{selectedYear})
                   </th>
-                  <th className="px-4 py-3 text-right">Ações</th>
+                  <th className="rounded-tr-xl px-4 py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {displayedAssets.map((asset) => {
                   const isProfitPos = asset.totalProfitCents >= 0;
                   const isYieldPos = asset.monthlyYieldCents >= 0;
+                  const isMenuOpen = openMenuAssetId === asset.id;
 
                   return (
                     <tr
@@ -558,9 +676,14 @@ export function InvestmentsPage({
                       className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                     >
                       <td className="px-4 py-3.5">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(asset)}
+                          title="Editar investimento"
+                          className="text-left font-medium text-slate-900 hover:text-indigo-600 dark:text-slate-100 dark:hover:text-indigo-400"
+                        >
                           {asset.name}
-                        </div>
+                        </button>
                         {asset.notes && (
                           <div className="mt-0.5 max-w-xs truncate text-xs text-slate-500 dark:text-slate-400">
                             {asset.notes}
@@ -620,7 +743,7 @@ export function InvestmentsPage({
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           {asset.status === 'active' ? (
                             <>
                               <button
@@ -628,7 +751,7 @@ export function InvestmentsPage({
                                 onClick={() =>
                                   openMovementModal(asset, 'contribution')
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-xs font-medium text-indigo-700 transition hover:bg-indigo-500/20 dark:text-indigo-300"
+                                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-700 transition hover:bg-indigo-500/20 dark:text-indigo-300"
                               >
                                 <ArrowUpRight className="h-3 w-3" />
                                 Aportar
@@ -637,7 +760,7 @@ export function InvestmentsPage({
                               <button
                                 type="button"
                                 onClick={() => openMovementModal(asset, 'redemption')}
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                               >
                                 <ArrowDownLeft className="h-3 w-3" />
                                 Resgatar
@@ -648,33 +771,85 @@ export function InvestmentsPage({
                                 onClick={() =>
                                   openMovementModal(asset, 'balance_update')
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                               >
                                 <RefreshCw className="h-3 w-3" />
                                 Atualizar Saldo
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => setHistoryAssetId(asset.id)}
-                                title="Histórico de movimentações"
-                                className="inline-flex items-center rounded-md border border-slate-200 p-1 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              {/* Secondary Actions Menu (•••) */}
+                              <div
+                                ref={isMenuOpen ? openMenuContainerRef : undefined}
+                                className="relative"
                               >
-                                <History className="h-3.5 w-3.5" />
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenMenuAssetId(isMenuOpen ? null : asset.id)
+                                  }
+                                  title="Mais ações"
+                                  aria-label="Mais ações"
+                                  aria-expanded={isMenuOpen}
+                                  className="inline-flex items-center rounded-md border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <MoreHorizontal className="h-3.5 w-3.5" />
+                                </button>
 
-                              <button
-                                type="button"
-                                disabled={togglingStatusId === asset.id}
-                                onClick={() => handleToggleAssetStatus(asset)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
-                              >
-                                <Archive className="h-3 w-3" />
-                                Encerrar
-                              </button>
+                                {isMenuOpen && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 z-30 mt-1.5 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => openEditModal(asset)}
+                                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5 text-indigo-500" />
+                                      Editar ativo
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuAssetId(null);
+                                        setHistoryAssetId(asset.id);
+                                      }}
+                                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                                    >
+                                      <History className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                                      Histórico
+                                    </button>
+
+                                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={togglingStatusId === asset.id}
+                                      onClick={() => handleToggleAssetStatus(asset)}
+                                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-slate-100 disabled:opacity-50 dark:text-amber-400 dark:hover:bg-slate-800"
+                                    >
+                                      <Archive className="h-3.5 w-3.5" />
+                                      Encerrar ativo
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </>
                           ) : (
                             <>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(asset)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Editar
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => setHistoryAssetId(asset.id)}
@@ -876,6 +1051,172 @@ export function InvestmentsPage({
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                   {creatingAsset ? 'Salvando...' : 'Criar Investimento'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Editar Investimento */}
+      {editingAsset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Editar Investimento
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingAsset(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateAsset} className="space-y-4 p-6">
+              {editModalError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm font-medium text-rose-600 dark:text-rose-400"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                  <span className="flex-1">{editModalError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setEditModalError(null)}
+                    className="rounded p-0.5 text-rose-500/70 hover:text-rose-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Nome do Ativo
+                  </label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    required
+                    autoFocus
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Banco / Conta Vinculada
+                  </label>
+                  <select
+                    value={editAccountId}
+                    onChange={(e) => setEditAccountId(Number(e.target.value))}
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Aporte Inicial Histórico (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={editInitialContributed}
+                    onChange={(e) => setEditInitialContributed(e.target.value)}
+                    className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Saldo Atual Inicial (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={editInitialBalance}
+                    onChange={(e) => setEditInitialBalance(e.target.value)}
+                    className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Data de Início
+                  </label>
+                  <input
+                    type="date"
+                    value={editStartDate}
+                    onChange={(e) => setEditStartDate(e.target.value)}
+                    required
+                    className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Vencimento / Liquidez (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="AAAA-MM-DD ou Liquidez diária"
+                    value={editMaturityDate}
+                    onChange={(e) => setEditMaturityDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Observações
+                </label>
+                <input
+                  type="text"
+                  placeholder="Detalhes adicionais (opcional)"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingAsset(null)}
+                  disabled={updatingAsset}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingAsset}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {updatingAsset ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>

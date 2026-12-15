@@ -220,7 +220,7 @@ For a given `accountId` and `yearMonth` (`YYYY-MM`):
 For each investment asset:
 * **Total Contributed (`Total Aportado`):** `initialContributedCents + SUM(movements where type = 'contribution')`
 * **Total Redeemed (`Total Resgatado`):** `SUM(movements where type = 'redemption')`
-* **Current Balance (`Saldo Atual`):** Value of the latest `balance_update` (`date DESC, id DESC`, or `initialBalanceCents` if none), plus `contribution` movements after that update, minus `redemption` movements after that update.
+* **Current Balance (`Saldo Atual`):** Value of the latest `balance_update` (`date DESC, id DESC`, or `initialBalanceCents` if none), plus `contribution` movements after that update, minus `redemption` movements after that update. At most one `balance_update` snapshot is persisted per asset and `yearMonth` (recording a new balance update within the same month overwrites the previous snapshot for that month).
 * **All-Time Profit (`Lucro Total Acumulado`):** `currentBalance + totalRedeemed - totalContributed`
 * **Monthly Yield (`Rendimento do Mês`):** `monthClosingBalance - monthOpeningBalance - monthContributions + monthRedemptions`
 * **Partial vs. Full Redemption:**
@@ -273,6 +273,6 @@ For each investment asset:
 5. **Investimentos (`/investments`):**
    * Top 3 KPI cards (`Saldo Atual`, `Total Aportado Acumulado`, `Lucro Total Acumulado` with `%`).
    * Header controls: **`+ Novo Investimento`** button and **`Ativos`** / **`Encerrados`** tabs.
-   * Table columns: `Ativo`, `Banco/Conta`, `Vencimento/Liquidez`, `Aporte Acumulado`, `Saldo Atual`, `Lucro Acumulado`, `Rendimento Mês`, and **inline row action buttons**: **`+ Aportar`**, **`- Resgatar`**, **`Atualizar Saldo`**, and **`Encerrar`** (or `Reativar` in `Encerrados`).
+   * Table columns: `Ativo` (clickable to edit), `Banco/Conta`, `Vencimento/Liquidez`, `Aporte Acumulado`, `Saldo Atual`, `Lucro Acumulado`, `Rendimento Mês`, and **inline row action buttons**: **`+ Aportar`**, **`- Resgatar`**, **`Atualizar Saldo`**, and a **`•••` secondary actions menu** (`Editar ativo`, `Histórico`, `Encerrar ativo`; or `Editar`, `Histórico`, `Reativar` in `Encerrados`).
 6. **Configurações (`/settings`):**
    * Full CRUD (create, edit, toggle active/archived via `isActive: 0 | 1`) for all dropdown sources: **Bancos & Contas** (`name`, `type`, `initialBalanceCents`, `initialYear`, `creditClosingDay`, `color`), **Categorias** (`name`, `type`, `color`), and **Formas de Pagamento** (`name`, `isCredit`).
