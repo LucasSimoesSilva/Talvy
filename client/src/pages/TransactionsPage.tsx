@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -47,10 +47,195 @@ interface TransactionsPageProps {
   onDataChanged?: () => void;
 }
 
+const FILTERS_STORAGE_KEY = 'talvy-transactions-filters';
+
 const DEFAULT_FILTERS: TransactionFilters = {
   sortBy: 'purchaseDate',
   sortDir: 'desc',
 };
+
+function loadSavedFilters(): TransactionFilters {
+  try {
+    const raw = sessionStorage.getItem(FILTERS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FILTERS;
+    const parsed = JSON.parse(raw) as TransactionFilters;
+    return {
+      ...DEFAULT_FILTERS,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_FILTERS;
+  }
+}
+
+interface TransactionRowProps {
+  tx: Transaction;
+  isFuture: boolean;
+  sourceAccount?: Account;
+  destAccount?: Account;
+  category?: Category;
+  paymentMethod?: PaymentMethod;
+  isBusy: boolean;
+  onEdit: (tx: Transaction) => void;
+  onDuplicate: (tx: Transaction) => void;
+  onDelete: (tx: Transaction) => void;
+}
+
+const TransactionRow = memo(function TransactionRow({
+  tx,
+  isFuture,
+  sourceAccount,
+  destAccount,
+  category,
+  paymentMethod,
+  isBusy,
+  onEdit,
+  onDuplicate,
+  onDelete,
+}: TransactionRowProps) {
+  return (
+    <tr className="tx-table-row hover:bg-slate-50/90 dark:hover:bg-slate-800/40">
+      {/* Data Compra + Previsto Badge */}
+      <td className="whitespace-nowrap px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="font-mono-num text-slate-800 dark:text-slate-200">
+            {formatIsoDateToBr(tx.purchaseDate)}
+          </span>
+          {isFuture && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+              <CalendarClock className="h-3 w-3" />
+              Previsto
+            </span>
+          )}
+        </div>
+      </td>
+
+      {/* Mês Fatura */}
+      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
+        {formatYearMonthToBr(tx.billingMonth)}
+      </td>
+
+      {/* Estabelecimento / Origem */}
+      <td className="max-w-[220px] truncate px-4 py-3 font-medium text-slate-900 dark:text-slate-100">
+        {tx.counterparty ||
+          (tx.kind === 'transfer' ? 'Transferência entre contas' : '—')}
+        {tx.installmentNumber != null && (
+          <span className="font-mono-num ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            #{tx.installmentNumber}
+          </span>
+        )}
+      </td>
+
+      {/* Observações */}
+      <td className="max-w-[200px] truncate px-4 py-3 text-slate-500 dark:text-slate-400">
+        {tx.notes || '—'}
+      </td>
+
+      {/* Categoria */}
+      <td className="whitespace-nowrap px-4 py-3">
+        {tx.kind === 'transfer' ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+            <ArrowLeftRight className="h-3 w-3" />
+            Transferência
+          </span>
+        ) : category ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: category.color }}
+            />
+            {category.name}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400">—</span>
+        )}
+      </td>
+
+      {/* Conta */}
+      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
+        {tx.kind === 'transfer' ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium">
+            <span>{sourceAccount?.name ?? '?'}</span>
+            <span className="text-slate-400">→</span>
+            <span>{destAccount?.name ?? '?'}</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+            {sourceAccount && (
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: sourceAccount.color }}
+              />
+            )}
+            {sourceAccount?.name ?? '—'}
+          </span>
+        )}
+      </td>
+
+      {/* Forma */}
+      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+        {tx.kind === 'transfer' ? '—' : paymentMethod?.name ?? '—'}
+      </td>
+
+      {/* Valor */}
+      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-right font-semibold">
+        {tx.kind === 'income' && (
+          <span className="text-emerald-600 dark:text-emerald-400">
+            + {formatBrlFromCents(tx.amountCents)}
+          </span>
+        )}
+        {tx.kind === 'expense' && (
+          <span className="text-rose-600 dark:text-rose-400">
+            - {formatBrlFromCents(tx.amountCents)}
+          </span>
+        )}
+        {tx.kind === 'transfer' && (
+          <span className="text-indigo-600 dark:text-indigo-400">
+            {formatBrlFromCents(tx.amountCents)}
+          </span>
+        )}
+      </td>
+
+      {/* Ações */}
+      <td className="whitespace-nowrap px-4 py-3 text-right">
+        <div className="inline-flex items-center justify-end gap-1">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onEdit(tx)}
+            title="Editar lançamento"
+            aria-label="Editar lançamento"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onDuplicate(tx)}
+            title="Duplicar p/ próximo mês"
+            aria-label="Duplicar p/ próximo mês"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-emerald-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+          >
+            <CopyPlus className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onDelete(tx)}
+            title="Excluir lançamento"
+            aria-label="Excluir lançamento"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
 
 export function TransactionsPage({
   years,
@@ -63,12 +248,21 @@ export function TransactionsPage({
 }: TransactionsPageProps) {
   const counterpartyInputRef = useRef<HTMLInputElement>(null);
 
-  const [filters, setFilters] = useState<TransactionFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<TransactionFilters>(loadSavedFilters);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [counterparties, setCounterparties] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Persist active filters across route switches and reloads within the session
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(filters));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [filters]);
 
   // Auto-dismiss error toast after 6 seconds (matches Settings.tsx)
   useEffect(() => {
@@ -135,16 +329,19 @@ export function TransactionsPage({
     }));
   }, [years]);
 
+  const handlePrevMonth = useCallback(
+    () => handleStepMonth(-1),
+    [handleStepMonth],
+  );
+  const handleNextMonth = useCallback(
+    () => handleStepMonth(1),
+    [handleStepMonth],
+  );
+
   useShortcutListener(TALVY_SHORTCUT_EVENTS.FOCUS_SEARCH, handleFocusSearch);
   useShortcutListener(TALVY_SHORTCUT_EVENTS.CLEAR_FILTERS, handleResetFilters);
-  useShortcutListener(
-    TALVY_SHORTCUT_EVENTS.PREV_MONTH,
-    useCallback(() => handleStepMonth(-1), [handleStepMonth]),
-  );
-  useShortcutListener(
-    TALVY_SHORTCUT_EVENTS.NEXT_MONTH,
-    useCallback(() => handleStepMonth(1), [handleStepMonth]),
-  );
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.PREV_MONTH, handlePrevMonth);
+  useShortcutListener(TALVY_SHORTCUT_EVENTS.NEXT_MONTH, handleNextMonth);
   useShortcutListener(TALVY_SHORTCUT_EVENTS.CURRENT_PERIOD, handleCurrentPeriod);
 
   const accountMap = useMemo(() => {
@@ -212,45 +409,51 @@ export function TransactionsPage({
     });
   }
 
-  async function handleDuplicateNextMonth(tx: Transaction) {
-    try {
-      setBusyRowId(tx.id);
-      setErrorMessage(null);
-      await duplicateTransactionNextMonth(tx.id);
-      await loadTransactions();
-      onDataChanged?.();
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Erro ao duplicar lançamento para o próximo mês.',
-      );
-    } finally {
-      setBusyRowId(null);
-    }
-  }
+  const handleDuplicateNextMonth = useCallback(
+    async (tx: Transaction) => {
+      try {
+        setBusyRowId(tx.id);
+        setErrorMessage(null);
+        await duplicateTransactionNextMonth(tx.id);
+        await loadTransactions();
+        onDataChanged?.();
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao duplicar lançamento para o próximo mês.',
+        );
+      } finally {
+        setBusyRowId(null);
+      }
+    },
+    [loadTransactions, onDataChanged],
+  );
 
-  async function handleDelete(tx: Transaction) {
-    const label = tx.counterparty || formatBrlFromCents(tx.amountCents);
-    const confirmed = window.confirm(
-      `Deseja realmente excluir o lançamento "${label}"?`,
-    );
-    if (!confirmed) return;
-
-    try {
-      setBusyRowId(tx.id);
-      setErrorMessage(null);
-      await deleteTransaction(tx.id);
-      await loadTransactions();
-      onDataChanged?.();
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Erro ao excluir lançamento.',
+  const handleDelete = useCallback(
+    async (tx: Transaction) => {
+      const label = tx.counterparty || formatBrlFromCents(tx.amountCents);
+      const confirmed = window.confirm(
+        `Deseja realmente excluir o lançamento "${label}"?`,
       );
-    } finally {
-      setBusyRowId(null);
-    }
-  }
+      if (!confirmed) return;
+
+      try {
+        setBusyRowId(tx.id);
+        setErrorMessage(null);
+        await deleteTransaction(tx.id);
+        await loadTransactions();
+        onDataChanged?.();
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Erro ao excluir lançamento.',
+        );
+      } finally {
+        setBusyRowId(null);
+      }
+    },
+    [loadTransactions, onDataChanged],
+  );
 
   const todayIso = getTodayIsoDate();
 
@@ -339,12 +542,12 @@ export function TransactionsPage({
       </div>
 
       {/* Sortable Ledger Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                <th className="px-4 py-3">
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <th className="rounded-tl-xl px-4 py-3">
                   <button
                     type="button"
                     onClick={() => handleSort('purchaseDate')}
@@ -388,7 +591,7 @@ export function TransactionsPage({
                     {renderSortIcon('amountCents')}
                   </button>
                 </th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="rounded-tr-xl px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
 
@@ -412,173 +615,33 @@ export function TransactionsPage({
                   </td>
                 </tr>
               ) : (
-                transactions.map((tx) => {
-                  const isFuture = tx.purchaseDate > todayIso;
-                  const sourceAccount = accountMap.get(tx.accountId);
-                  const destAccount =
-                    tx.destinationAccountId != null
-                      ? accountMap.get(tx.destinationAccountId)
-                      : undefined;
-                  const category =
-                    tx.categoryId != null
-                      ? categoryMap.get(tx.categoryId)
-                      : undefined;
-                  const paymentMethod =
-                    tx.paymentMethodId != null
-                      ? paymentMethodMap.get(tx.paymentMethodId)
-                      : undefined;
-                  const isBusy = busyRowId === tx.id;
-
-                  return (
-                    <tr
-                      key={tx.id}
-                      className="transition hover:bg-slate-50/90 dark:hover:bg-slate-800/40"
-                    >
-                      {/* Data Compra + Previsto Badge */}
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-slate-800 dark:text-slate-200">
-                            {formatIsoDateToBr(tx.purchaseDate)}
-                          </span>
-                          {isFuture && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                              <CalendarClock className="h-3 w-3" />
-                              Previsto
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Mês Fatura */}
-                      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
-                        {formatYearMonthToBr(tx.billingMonth)}
-                      </td>
-
-                      {/* Estabelecimento / Origem */}
-                      <td className="max-w-[220px] truncate px-4 py-3 font-medium text-slate-900 dark:text-slate-100">
-                        {tx.counterparty ||
-                          (tx.kind === 'transfer'
-                            ? 'Transferência entre contas'
-                            : '—')}
-                        {tx.installmentNumber != null && (
-                          <span className="font-mono-num ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            #{tx.installmentNumber}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Observações */}
-                      <td className="max-w-[200px] truncate px-4 py-3 text-slate-500 dark:text-slate-400">
-                        {tx.notes || '—'}
-                      </td>
-
-                      {/* Categoria */}
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {tx.kind === 'transfer' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                            <ArrowLeftRight className="h-3 w-3" />
-                            Transferência
-                          </span>
-                        ) : category ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: category.color }}
-                            />
-                            {category.name}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
-                        )}
-                      </td>
-
-                      {/* Conta */}
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
-                        {tx.kind === 'transfer' ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium">
-                            <span>{sourceAccount?.name ?? '?'}</span>
-                            <span className="text-slate-400">→</span>
-                            <span>{destAccount?.name ?? '?'}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                            {sourceAccount && (
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: sourceAccount.color }}
-                              />
-                            )}
-                            {sourceAccount?.name ?? '—'}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Forma */}
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
-                        {tx.kind === 'transfer'
-                          ? '—'
-                          : paymentMethod?.name ?? '—'}
-                      </td>
-
-                      {/* Valor */}
-                      <td className="font-mono-num whitespace-nowrap px-4 py-3 text-right font-semibold">
-                        {tx.kind === 'income' && (
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            + {formatBrlFromCents(tx.amountCents)}
-                          </span>
-                        )}
-                        {tx.kind === 'expense' && (
-                          <span className="text-rose-600 dark:text-rose-400">
-                            - {formatBrlFromCents(tx.amountCents)}
-                          </span>
-                        )}
-                        {tx.kind === 'transfer' && (
-                          <span className="text-indigo-600 dark:text-indigo-400">
-                            {formatBrlFromCents(tx.amountCents)}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Ações */}
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onEditTransaction(tx)}
-                            title="Editar lançamento"
-                            aria-label="Editar lançamento"
-                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleDuplicateNextMonth(tx)}
-                            title="Duplicar p/ próximo mês"
-                            aria-label="Duplicar p/ próximo mês"
-                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-emerald-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
-                          >
-                            <CopyPlus className="h-4 w-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleDelete(tx)}
-                            title="Excluir lançamento"
-                            aria-label="Excluir lançamento"
-                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-rose-600 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-rose-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                transactions.map((tx) => (
+                  <TransactionRow
+                    key={tx.id}
+                    tx={tx}
+                    isFuture={tx.purchaseDate > todayIso}
+                    sourceAccount={accountMap.get(tx.accountId)}
+                    destAccount={
+                      tx.destinationAccountId != null
+                        ? accountMap.get(tx.destinationAccountId)
+                        : undefined
+                    }
+                    category={
+                      tx.categoryId != null
+                        ? categoryMap.get(tx.categoryId)
+                        : undefined
+                    }
+                    paymentMethod={
+                      tx.paymentMethodId != null
+                        ? paymentMethodMap.get(tx.paymentMethodId)
+                        : undefined
+                    }
+                    isBusy={busyRowId === tx.id}
+                    onEdit={onEditTransaction}
+                    onDuplicate={handleDuplicateNextMonth}
+                    onDelete={handleDelete}
+                  />
+                ))
               )}
             </tbody>
           </table>
