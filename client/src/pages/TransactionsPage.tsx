@@ -9,6 +9,7 @@ import {
   CopyPlus,
   Pencil,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { TransactionFiltersBar } from '../components/TransactionFiltersBar';
@@ -93,6 +94,22 @@ const TransactionRow = memo(function TransactionRow({
   onDuplicate,
   onDelete,
 }: TransactionRowProps) {
+  const originLabel =
+    tx.counterparty ||
+    tx.investmentName ||
+    (tx.kind === 'transfer'
+      ? 'Transferência entre contas'
+      : tx.kind === 'investment'
+        ? 'Investimento'
+        : '—');
+
+  const investmentBadgeLabel =
+    tx.investmentMovementType === 'contribution'
+      ? 'Investimento • Aporte'
+      : tx.investmentMovementType === 'redemption'
+        ? 'Investimento • Resgate'
+        : 'Investimento';
+
   return (
     <tr className="tx-table-row hover:bg-slate-50/90 dark:hover:bg-slate-800/40">
       {/* Data Compra + Previsto Badge */}
@@ -117,8 +134,7 @@ const TransactionRow = memo(function TransactionRow({
 
       {/* Estabelecimento / Origem */}
       <td className="max-w-[220px] truncate px-4 py-3 font-medium text-slate-900 dark:text-slate-100">
-        {tx.counterparty ||
-          (tx.kind === 'transfer' ? 'Transferência entre contas' : '—')}
+        {originLabel}
         {tx.installmentNumber != null && (
           <span className="font-mono-num ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             #{tx.installmentNumber}
@@ -137,6 +153,11 @@ const TransactionRow = memo(function TransactionRow({
           <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
             <ArrowLeftRight className="h-3 w-3" />
             Transferência
+          </span>
+        ) : tx.kind === 'investment' ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <TrendingUp className="h-3 w-3" />
+            {investmentBadgeLabel}
           </span>
         ) : category ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
@@ -174,7 +195,9 @@ const TransactionRow = memo(function TransactionRow({
 
       {/* Forma */}
       <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
-        {tx.kind === 'transfer' ? '—' : paymentMethod?.name ?? '—'}
+        {tx.kind === 'transfer' || tx.kind === 'investment'
+          ? '—'
+          : paymentMethod?.name ?? '—'}
       </td>
 
       {/* Valor */}
@@ -191,6 +214,12 @@ const TransactionRow = memo(function TransactionRow({
         )}
         {tx.kind === 'transfer' && (
           <span className="text-indigo-600 dark:text-indigo-400">
+            {formatBrlFromCents(tx.amountCents)}
+          </span>
+        )}
+        {tx.kind === 'investment' && (
+          <span className="text-amber-600 dark:text-amber-400">
+            {tx.investmentMovementType === 'redemption' ? '+' : '-'}{' '}
             {formatBrlFromCents(tx.amountCents)}
           </span>
         )}
@@ -432,7 +461,8 @@ export function TransactionsPage({
 
   const handleDelete = useCallback(
     async (tx: Transaction) => {
-      const label = tx.counterparty || formatBrlFromCents(tx.amountCents);
+      const label =
+        tx.counterparty || tx.investmentName || formatBrlFromCents(tx.amountCents);
       const confirmed = window.confirm(
         `Deseja realmente excluir o lançamento "${label}"?`,
       );

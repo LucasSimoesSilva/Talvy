@@ -53,7 +53,7 @@ export const installmentGroups = sqliteTable('installment_groups', {
 
 export const transactions = sqliteTable('transactions', {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    kind: text('kind', { enum: ['income', 'expense', 'transfer'] }).notNull(),
+    kind: text('kind', { enum: ['income', 'expense', 'transfer', 'investment'] }).notNull(),
     amountCents: integer('amount_cents').notNull(),
     purchaseDate: text('purchase_date').notNull(),
     billingMonth: text('billing_month').notNull(),
@@ -69,6 +69,9 @@ export const transactions = sqliteTable('transactions', {
         onDelete: 'cascade',
     }),
     installmentNumber: integer('installment_number'),
+    investmentMovementId: integer('investment_movement_id').references(() => investmentMovements.id, {
+        onDelete: 'cascade',
+    }),
     createdAt: text('created_at').notNull(),
 });
 

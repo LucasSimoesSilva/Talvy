@@ -37,7 +37,7 @@ import type {
   TransactionPayload,
 } from '../types';
 
-type ModalTabKey = TransactionKind | 'investment';
+type ModalTabKey = TransactionKind;
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -164,7 +164,7 @@ export function TransactionModal({
   const [counterpartySuggestions, setCounterpartySuggestions] = useState<string[]>([]);
 
   // Investment tab state
-  const [activeInvestments, setActiveInvestments] = useState<EnrichedInvestment[]>([]);
+  const [selectableInvestments, setSelectableInvestments] = useState<EnrichedInvestment[]>([]);
   const [loadingInvestments, setLoadingInvestments] = useState(false);
   const [selectedInvestmentId, setSelectedInvestmentId] = useState<number>(0);
   const [investmentDirection, setInvestmentDirection] = useState<
@@ -175,13 +175,13 @@ export function TransactionModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const availableTabs = useMemo(
-    () =>
-      editingTransaction
-        ? MODAL_TABS.filter((t) => t.key !== 'investment')
-        : MODAL_TABS,
-    [editingTransaction],
-  );
+  const availableTabs = useMemo(() => {
+    if (!editingTransaction) return MODAL_TABS;
+    if (editingTransaction.kind === 'investment') {
+      return MODAL_TABS.filter((t) => t.key === 'investment');
+    }
+    return MODAL_TABS.filter((t) => t.key !== 'investment');
+  }, [editingTransaction]);
 
   const filteredCategories = useMemo(() => {
     if (activeTab === 'transfer' || activeTab === 'investment') return [];
@@ -191,8 +191,9 @@ export function TransactionModal({
   }, [activeCategories, activeTab]);
 
   const selectedInvestment = useMemo(
-    () => activeInvestments.find((inv) => inv.id === selectedInvestmentId) ?? null,
-    [activeInvestments, selectedInvestmentId],
+    () =>
+      selectableInvestments.find((inv) => inv.id === selectedInvestmentId) ?? null,
+    [selectableInvestments, selectedInvestmentId],
   );
 
   // Auto-dismiss modal error after 6 seconds
@@ -229,8 +230,7 @@ export function TransactionModal({
         const targetTab = TAB_SHORTCUT_MAP[event.key.toLowerCase()];
         if (targetTab && availableTabs.some((t) => t.key === targetTab)) {
           event.preventDefault();
-          setActiveTab(targetTab);
-          setErrorMessage(null);
+          handleSelectTab(targetTab);
         }
         return;
       }
@@ -238,7 +238,7 @@ export function TransactionModal({
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         const isDisabled =
           submitting ||
-          (activeTab === 'investment' && activeInvestments.length === 0);
+          (activeTab === 'investment' && selectableInvestments.length === 0);
         if (!isDisabled) {
           event.preventDefault();
           formRef.current?.requestSubmit();
@@ -248,9 +248,9 @@ export function TransactionModal({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, availableTabs, submitting, activeTab, activeInvestments.length]);
+  });
 
-  // Load distinct counterparties and active investments when modal opens
+  // Load distinct counterparties and investment assets when modal opens
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -263,25 +263,37 @@ export function TransactionModal({
         // Non-blocking autocomplete fetch
       });
 
-    if (!editingTransaction) {
+    const shouldLoadInvestments =
+      !editingTransaction || editingTransaction.kind === 'investment';
+
+    if (shouldLoadInvestments) {
       setLoadingInvestments(true);
       fetchInvestments()
         .then((portfolio) => {
           if (cancelled) return;
-          const activeList = portfolio.investments.filter(
-            (inv) => inv.status === 'active',
+          const filtered = portfolio.investments.filter(
+            (inv) =>
+              inv.status === 'active' ||
+              (editingTransaction?.kind === 'investment' &&
+                inv.id === editingTransaction.investmentId),
           );
-          setActiveInvestments(activeList);
-          if (activeList.length > 0) {
+          setSelectableInvestments(filtered);
+
+          if (
+            editingTransaction?.kind === 'investment' &&
+            editingTransaction.investmentId != null
+          ) {
+            setSelectedInvestmentId(editingTransaction.investmentId);
+          } else if (filtered.length > 0) {
             setSelectedInvestmentId((prev) =>
-              activeList.some((a) => a.id === prev) ? prev : activeList[0].id,
+              filtered.some((a) => a.id === prev) ? prev : filtered[0].id,
             );
           } else {
             setSelectedInvestmentId(0);
           }
         })
         .catch(() => {
-          if (!cancelled) setActiveInvestments([]);
+          if (!cancelled) setSelectableInvestments([]);
         })
         .finally(() => {
           if (!cancelled) setLoadingInvestments(false);
@@ -313,6 +325,11 @@ export function TransactionModal({
       setIsInstallment(false);
       setTotalInstallments(2);
       setInstallmentDescription('');
+      setSelectedInvestmentId(editingTransaction.investmentId ?? 0);
+      setInvestmentDirection(
+        editingTransaction.investmentMovementType ?? 'contribution',
+      );
+      setCloseAssetAfterRedemption(false);
       return;
     }
 
@@ -358,14 +375,6 @@ export function TransactionModal({
     paymentMethods,
     activePaymentMethods,
   ]);
-
-  // Sync bank account automatically when switching to Investment tab or changing asset
-  useEffect(() => {
-    if (!isOpen || activeTab !== 'investment') return;
-    if (selectedInvestment) {
-      setAccountId(selectedInvestment.accountId);
-    }
-  }, [isOpen, activeTab, selectedInvestment]);
 
   // Keep category selection valid when switching between Despesa and Receita
   useEffect(() => {
@@ -444,6 +453,22 @@ export function TransactionModal({
   const isFutureEntry = purchaseDate > getTodayIsoDate();
   const canConfigureInstallment = !editingTransaction && activeTab === 'expense';
 
+  function handleSelectTab(nextTab: ModalTabKey) {
+    setActiveTab(nextTab);
+    setErrorMessage(null);
+    if (nextTab === 'investment' && !editingTransaction && selectedInvestment) {
+      setAccountId(selectedInvestment.accountId);
+    }
+  }
+
+  function handleSelectInvestmentAsset(nextAssetId: number) {
+    setSelectedInvestmentId(nextAssetId);
+    const foundAsset = selectableInvestments.find((inv) => inv.id === nextAssetId);
+    if (foundAsset) {
+      setAccountId(foundAsset.accountId);
+    }
+  }
+
   function handleToggleInstallment(nextChecked: boolean) {
     setIsInstallment(nextChecked);
     if (nextChecked) {
@@ -471,7 +496,7 @@ export function TransactionModal({
       return;
     }
 
-    // Handle Investment Movement Tab
+    // Handle Investment Movement Tab (Create or Edit)
     if (activeTab === 'investment') {
       if (!selectedInvestmentId) {
         setErrorMessage('Selecione um ativo de investimento.');
@@ -484,23 +509,39 @@ export function TransactionModal({
 
       try {
         setSubmitting(true);
-        const updatedAsset = await recordInvestmentMovement(selectedInvestmentId, {
-          type: investmentDirection,
-          amountCents,
-          date: purchaseDate,
-          yearMonth: purchaseDate.slice(0, 7),
-          accountId,
-          closeAsset:
-            investmentDirection === 'redemption' ? closeAssetAfterRedemption : undefined,
-          notes: notes.trim() || null,
-        });
-        onSaved(updatedAsset);
+        if (editingTransaction) {
+          const updatedTx = await updateTransaction(editingTransaction.id, {
+            kind: 'investment',
+            amountCents,
+            purchaseDate,
+            billingMonth: purchaseDate.slice(0, 7),
+            accountId,
+            investmentId: selectedInvestmentId,
+            investmentMovementType: investmentDirection,
+            closeAsset:
+              investmentDirection === 'redemption' ? closeAssetAfterRedemption : undefined,
+            notes: notes.trim() || null,
+          });
+          onSaved(updatedTx);
+        } else {
+          const updatedAsset = await recordInvestmentMovement(selectedInvestmentId, {
+            type: investmentDirection,
+            amountCents,
+            date: purchaseDate,
+            yearMonth: purchaseDate.slice(0, 7),
+            accountId,
+            closeAsset:
+              investmentDirection === 'redemption' ? closeAssetAfterRedemption : undefined,
+            notes: notes.trim() || null,
+          });
+          onSaved(updatedAsset);
+        }
         onClose();
       } catch (err) {
         setErrorMessage(
           err instanceof Error
             ? err.message
-            : 'Não foi possível registrar a movimentação de investimento.',
+            : 'Não foi possível salvar a movimentação de investimento.',
         );
       } finally {
         setSubmitting(false);
@@ -644,7 +685,11 @@ export function TransactionModal({
           {/* Kind Tabs */}
           <div
             className={`grid gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-950 ${
-              availableTabs.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+              availableTabs.length === 4
+                ? 'grid-cols-2 sm:grid-cols-4'
+                : availableTabs.length === 1
+                  ? 'grid-cols-1'
+                  : 'grid-cols-3'
             }`}
           >
             {availableTabs.map((tab) => {
@@ -655,10 +700,7 @@ export function TransactionModal({
                   key={tab.key}
                   type="button"
                   title={`${tab.label} (${tab.shortcut})`}
-                  onClick={() => {
-                    setActiveTab(tab.key);
-                    setErrorMessage(null);
-                  }}
+                  onClick={() => handleSelectTab(tab.key)}
                   className={`flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1.5 text-sm font-medium transition ${
                     isSelected
                       ? tab.activeClass
@@ -743,7 +785,7 @@ export function TransactionModal({
                   <div className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     Carregando ativos...
                   </div>
-                ) : activeInvestments.length === 0 ? (
+                ) : selectableInvestments.length === 0 ? (
                   <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-700 dark:text-amber-300">
                     Nenhum ativo ativo cadastrado. Crie um ativo na página{' '}
                     <strong>Investimentos</strong> antes de registrar aportes ou resgates.
@@ -752,11 +794,13 @@ export function TransactionModal({
                   <>
                     <select
                       value={selectedInvestmentId}
-                      onChange={(e) => setSelectedInvestmentId(Number(e.target.value))}
+                      onChange={(e) =>
+                        handleSelectInvestmentAsset(Number(e.target.value))
+                      }
                       required
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
-                      {activeInvestments.map((inv) => (
+                      {selectableInvestments.map((inv) => (
                         <option key={inv.id} value={inv.id}>
                           {inv.name} ({inv.accountName}) — Saldo:{' '}
                           {formatBrlFromCents(inv.currentBalanceCents)}
@@ -832,17 +876,18 @@ export function TransactionModal({
               </div>
 
               {/* Close Asset Option on Redemption */}
-              {investmentDirection === 'redemption' && (
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={closeAssetAfterRedemption}
-                    onChange={(e) => setCloseAssetAfterRedemption(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700"
-                  />
-                  <span>Encerrar ativo após resgate</span>
-                </label>
-              )}
+              {investmentDirection === 'redemption' &&
+                selectedInvestment?.status !== 'closed' && (
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={closeAssetAfterRedemption}
+                      onChange={(e) => setCloseAssetAfterRedemption(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700"
+                    />
+                    <span>Encerrar ativo após resgate</span>
+                  </label>
+                )}
 
               {/* Notes */}
               <div>
@@ -1174,7 +1219,7 @@ export function TransactionModal({
               title="Salvar (Ctrl+Enter)"
               disabled={
                 submitting ||
-                (activeTab === 'investment' && activeInvestments.length === 0)
+                (activeTab === 'investment' && selectableInvestments.length === 0)
               }
               className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
             >

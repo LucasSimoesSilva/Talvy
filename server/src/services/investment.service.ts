@@ -1,6 +1,11 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
-import { db } from '../db/index.js';
-import { accounts, investmentMovements, investments } from '../db/schema.js';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { db, withTransaction } from '../db/index.js';
+import {
+  accounts,
+  investmentMovements,
+  investments,
+  transactions,
+} from '../db/schema.js';
 import { DomainValidationError } from './transaction.service.js';
 
 export type InvestmentStatus = 'active' | 'closed';
@@ -101,7 +106,7 @@ function computeProfitPercent(profitCents: number, contributedCents: number): nu
  * Replays chronological movements (sorted by date ASC, id ASC) to compute
  * the exact asset balance after applying all events up to a predicate.
  */
-function replayAssetBalance(
+export function replayAssetBalance(
   initialBalanceCents: number,
   chronologicalMovements: Array<{
     type: InvestmentMovementType;
@@ -176,10 +181,10 @@ function buildEnrichedInvestment(
       targetYearMonth === effectiveStartMonth
         ? asset.initialBalanceCents
         : replayAssetBalance(
-            asset.initialBalanceCents,
-            chronologicalMovements,
-            (ym) => ym < targetYearMonth,
-          );
+          asset.initialBalanceCents,
+          chronologicalMovements,
+          (ym) => ym < targetYearMonth,
+        );
 
     const monthClosingBalanceCents = replayAssetBalance(
       asset.initialBalanceCents,
@@ -412,27 +417,46 @@ export function updateInvestment(
     throw new DomainValidationError('O nome do investimento não pode ficar vazio.', 400);
   }
 
-  db.update(investments)
-    .set({
-      name: nextName,
-      ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
-      ...(input.initialContributedCents !== undefined
-        ? { initialContributedCents: input.initialContributedCents }
-        : {}),
-      ...(input.initialBalanceCents !== undefined
-        ? { initialBalanceCents: input.initialBalanceCents }
-        : {}),
-      ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
-      ...(input.maturityDate !== undefined
-        ? { maturityDate: input.maturityDate?.trim() ? input.maturityDate.trim() : null }
-        : {}),
-      ...(input.status !== undefined ? { status: input.status } : {}),
-      ...(input.notes !== undefined
-        ? { notes: input.notes?.trim() ? input.notes.trim() : null }
-        : {}),
-    })
-    .where(eq(investments.id, id))
-    .run();
+  withTransaction(() => {
+    db.update(investments)
+      .set({
+        name: nextName,
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+        ...(input.initialContributedCents !== undefined
+          ? { initialContributedCents: input.initialContributedCents }
+          : {}),
+        ...(input.initialBalanceCents !== undefined
+          ? { initialBalanceCents: input.initialBalanceCents }
+          : {}),
+        ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
+        ...(input.maturityDate !== undefined
+          ? { maturityDate: input.maturityDate?.trim() ? input.maturityDate.trim() : null }
+          : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.notes !== undefined
+          ? { notes: input.notes?.trim() ? input.notes.trim() : null }
+          : {}),
+      })
+      .where(eq(investments.id, id))
+      .run();
+
+    // Propagate asset rename to linked ledger transactions
+    if (nextName !== existing.name) {
+      const assetMovements = db
+        .select({ id: investmentMovements.id })
+        .from(investmentMovements)
+        .where(eq(investmentMovements.investmentId, id))
+        .all();
+
+      const movementIds = assetMovements.map((m) => m.id);
+      if (movementIds.length > 0) {
+        db.update(transactions)
+          .set({ counterparty: nextName })
+          .where(inArray(transactions.investmentMovementId, movementIds))
+          .run();
+      }
+    }
+  });
 
   return getInvestmentById(id);
 }
@@ -503,50 +527,75 @@ export function recordInvestmentMovement(
 
   const resolvedYearMonth = input.yearMonth ?? input.date.slice(0, 7);
   const normalizedNotes = input.notes?.trim() ? input.notes.trim() : null;
+  const nowIso = new Date().toISOString();
 
-  // Keep only the most recent balance snapshot per asset and month
-  if (input.type === 'balance_update') {
-    db.delete(investmentMovements)
-      .where(
-        and(
-          eq(investmentMovements.investmentId, investmentId),
-          eq(investmentMovements.type, 'balance_update'),
-          eq(investmentMovements.yearMonth, resolvedYearMonth),
-        ),
-      )
+  withTransaction(() => {
+    // Keep only the most recent balance snapshot per asset and month
+    if (input.type === 'balance_update') {
+      db.delete(investmentMovements)
+        .where(
+          and(
+            eq(investmentMovements.investmentId, investmentId),
+            eq(investmentMovements.type, 'balance_update'),
+            eq(investmentMovements.yearMonth, resolvedYearMonth),
+          ),
+        )
+        .run();
+
+      db.insert(investmentMovements)
+        .values({
+          investmentId,
+          type: 'balance_update',
+          amountCents: input.amountCents,
+          date: input.date,
+          yearMonth: resolvedYearMonth,
+          accountId: null,
+          notes: normalizedNotes,
+        })
+        .run();
+      return;
+    }
+
+    const insertedMovement = db
+      .insert(investmentMovements)
+      .values({
+        investmentId,
+        type: input.type,
+        amountCents: input.amountCents,
+        date: input.date,
+        yearMonth: resolvedYearMonth,
+        accountId: resolvedAccountId,
+        notes: normalizedNotes,
+      })
+      .returning({ id: investmentMovements.id })
+      .get();
+
+    db.insert(transactions)
+      .values({
+        kind: 'investment',
+        amountCents: input.amountCents,
+        purchaseDate: input.date,
+        billingMonth: resolvedYearMonth,
+        accountId: resolvedAccountId!,
+        destinationAccountId: null,
+        categoryId: null,
+        paymentMethodId: null,
+        counterparty: asset.name,
+        notes: normalizedNotes,
+        installmentGroupId: null,
+        installmentNumber: null,
+        investmentMovementId: insertedMovement.id,
+        createdAt: nowIso,
+      })
       .run();
-  }
 
-  db.insert(investmentMovements)
-    .values({
-      investmentId,
-      type: input.type,
-      amountCents: input.amountCents,
-      date: input.date,
-      yearMonth: resolvedYearMonth,
-      accountId: resolvedAccountId,
-      notes: normalizedNotes,
-    })
-    .run();
-
-  db.insert(investmentMovements)
-    .values({
-      investmentId,
-      type: input.type,
-      amountCents: input.amountCents,
-      date: input.date,
-      yearMonth: resolvedYearMonth,
-      accountId: resolvedAccountId,
-      notes: normalizedNotes,
-    })
-    .run();
-
-  if (input.type === 'redemption' && input.closeAsset) {
-    db.update(investments)
-      .set({ status: 'closed' })
-      .where(eq(investments.id, investmentId))
-      .run();
-  }
+    if (input.type === 'redemption' && input.closeAsset) {
+      db.update(investments)
+        .set({ status: 'closed' })
+        .where(eq(investments.id, investmentId))
+        .run();
+    }
+  });
 
   return getInvestmentById(investmentId, resolvedYearMonth);
 }
@@ -565,9 +614,15 @@ export function deleteInvestmentMovement(
     throw new DomainValidationError('Movimentação de investimento não encontrada.', 404);
   }
 
-  db.delete(investmentMovements)
-    .where(eq(investmentMovements.id, movementId))
-    .run();
+  withTransaction(() => {
+    db.delete(transactions)
+      .where(eq(transactions.investmentMovementId, movementId))
+      .run();
+
+    db.delete(investmentMovements)
+      .where(eq(investmentMovements.id, movementId))
+      .run();
+  });
 
   return getInvestmentById(investmentId);
 }

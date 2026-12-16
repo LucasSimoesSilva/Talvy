@@ -115,20 +115,21 @@ Parent record linking all monthly installments of a single purchase.
 * `createdAt`: `TEXT NOT NULL`
 
 ### 4.6 `transactions`
-Core ledger for incomes, expenses, and single-entry inter-account transfers (including scheduled/future entries).
+Core ledger for incomes, expenses, single-entry inter-account transfers, and investment cash movements (including scheduled/future entries).
 * `id`: `INTEGER PRIMARY KEY AUTOINCREMENT`
-* `kind`: `TEXT NOT NULL` (`'income' | 'expense' | 'transfer'`)
-* `amountCents`: `INTEGER NOT NULL` (Always positive `> 0`; sign is derived from `kind`)
+* `kind`: `TEXT NOT NULL` (`'income' | 'expense' | 'transfer' | 'investment'`)
+* `amountCents`: `INTEGER NOT NULL` (Always positive `> 0`; sign is derived from `kind` and linked `investment_movements.type`)
 * `purchaseDate`: `TEXT NOT NULL` (`YYYY-MM-DD` — actual or expected date of event)
 * `billingMonth`: `TEXT NOT NULL` (`YYYY-MM` — month when cash impacts the bank account)
-* `accountId`: `INTEGER NOT NULL REFERENCES accounts(id)` (Source for expense/transfer; target for income)
+* `accountId`: `INTEGER NOT NULL REFERENCES accounts(id)` (Source for expense/transfer/contribution; target for income/redemption)
 * `destinationAccountId`: `INTEGER REFERENCES accounts(id)` (Populated only when `kind = 'transfer'`)
-* `categoryId`: `INTEGER REFERENCES categories(id)` (Nullable when `kind = 'transfer'`)
-* `paymentMethodId`: `INTEGER REFERENCES payment_methods(id)` (Nullable when `kind = 'transfer'`)
-* `counterparty`: `TEXT` (Optional establishment/payer name, e.g., `"iFood"`, `"Inatel"`)
+* `categoryId`: `INTEGER REFERENCES categories(id)` (Nullable when `kind = 'transfer'` or `kind = 'investment'`)
+* `paymentMethodId`: `INTEGER REFERENCES payment_methods(id)` (Nullable when `kind = 'transfer'` or `kind = 'investment'`)
+* `counterparty`: `TEXT` (Optional establishment/payer name, e.g., `"iFood"`, `"Inatel"`, or asset name when `kind = 'investment'`)
 * `notes`: `TEXT` (Optional observation)
 * `installmentGroupId`: `INTEGER REFERENCES installment_groups(id) ON DELETE CASCADE`
 * `installmentNumber`: `INTEGER` (e.g., `1` of `6`)
+* `investmentMovementId`: `INTEGER REFERENCES investment_movements(id) ON DELETE CASCADE` (Populated when `kind = 'investment'`)
 * `createdAt`: `TEXT NOT NULL`
 
 ### 4.7 `monthly_reconciliations`
@@ -205,8 +206,8 @@ For a given `accountId` and `yearMonth` (`YYYY-MM`):
    * `- SUM(transactions.amountCents)` where `kind = 'expense'` AND `accountId = X` AND `billingMonth = M`
    * `+ SUM(transactions.amountCents)` where `kind = 'transfer'` AND `destinationAccountId = X` AND `billingMonth = M`
    * `- SUM(transactions.amountCents)` where `kind = 'transfer'` AND `accountId = X` AND `billingMonth = M`
-   * `+ SUM(investment_movements.amountCents)` where `type = 'redemption'` AND `accountId = X` AND `yearMonth = M`
-   * `- SUM(investment_movements.amountCents)` where `type = 'contribution'` AND `accountId = X` AND `yearMonth = M`
+   * `+ SUM(transactions.amountCents)` where `kind = 'investment'` (linked `redemption`) AND `accountId = X` AND `billingMonth = M`
+   * `- SUM(transactions.amountCents)` where `kind = 'investment'` (linked `contribution`) AND `accountId = X` AND `billingMonth = M`
 3. **Calculated Closing Balance (`Final`):** `closing = opening + delta`.
 4. **Monthly Net Change (`Lucro`):** `netChange = closing - opening`.
 5. **Monthly Personal Expenses (`Gasto`):** `SUM(transactions.amountCents)` where `kind = 'expense'` AND `accountId = X` AND `billingMonth = M` (excludes transfers and investment contributions).
@@ -218,6 +219,7 @@ For a given `accountId` and `yearMonth` (`YYYY-MM`):
 
 ### 5.5 Investment Portfolio & Profit Engine
 For each investment asset:
+* **Bidirectional Ledger Sync:** Every `contribution` or `redemption` movement in `investment_movements` atomically creates, updates, and deletes a corresponding `transactions` row (`kind = 'investment'`, `investmentMovementId`), keeping portfolio history, ledger history, and bank account balances synchronized without inflating monthly revenues or expenses.
 * **Total Contributed (`Total Aportado`):** `initialContributedCents + SUM(movements where type = 'contribution')`
 * **Total Redeemed (`Total Resgatado`):** `SUM(movements where type = 'redemption')`
 * **Current Balance (`Saldo Atual`):** Value of the latest `balance_update` (`date DESC, id DESC`, or `initialBalanceCents` if none), plus `contribution` movements after that update, minus `redemption` movements after that update. At most one `balance_update` snapshot is persisted per asset and `yearMonth` (recording a new balance update within the same month overwrites the previous snapshot for that month).
@@ -261,9 +263,9 @@ For each investment asset:
      * **Resumo Mensal por Categoria (Matrix Table with `%`):** Toggle between `Despesas` and `Receitas`, period filter (`Ano Completo (12m)`, `1º Semestre`, `2º Semestre`, `Mês Selecionado`), displaying `R$` and `%` per category. Clicking a category row selects it in the Raio-X chart above.
    * **Bottom Section:** Grid of account balance cards (`BB`, `NUBANK`, `INTER`, `FÍSICO`, etc.) showing current month closing balance and `CERTO` / `ERRADO` (exact diff) / `PENDENTE` badge.
 2. **Lançamentos (`/transactions`):**
-   * **Independent Filter & Sort Toolbar (Session-Persisted):** Filters for **Ano** (including `Todos os Anos`), **Mês** (including `Todos os Meses`), **Conta**, **Categoria** (including a dedicated `Transferência` option alongside user-defined categories), **Forma de Pagamento**, **Tipo** (`Despesa`, `Receita`, `Transferência`), **Mês Fatura**, **Data Compra**, **Estabelecimento/Origem**, and **Observações** search. Active filter and sort selections persist in `sessionStorage` across tab navigation and page reloads until explicitly cleared.
-   * **Sortable Table:** Clickable sort headers (`Data Compra`, `Mês Fatura`, `Estabelecimento`, `Valor`). Columns: `Data Compra`, `Mês Fatura`, `Estabelecimento / Origem`, `Observações`, `Categoria`, `Conta`, `Forma`, `Valor`, and row action buttons (**Editar**, **Duplicar p/ próximo mês**, **Excluir**). Future entries (`purchaseDate > today`) display a subtle `Previsto` badge.
-   * **4-Tab Transaction Modal (`Novo` / `Editar Lançamento`):** Tabs for **Despesa**, **Receita**, **Transferência**, and **Investimento** (`Aporte` / `Resgate` linked directly to an active investment asset and bank account).
+   * **Independent Filter & Sort Toolbar (Session-Persisted):** Filters for **Ano** (including `Todos os Anos`), **Mês** (including `Todos os Meses`), **Conta**, **Categoria** (including dedicated `Transferência` and `Investimento` options alongside user-defined categories), **Forma de Pagamento**, **Tipo** (`Despesa`, `Receita`, `Transferência`, `Investimento`), **Mês Fatura**, **Data Compra**, **Estabelecimento/Origem**, and **Observações** search. Active filter and sort selections persist in `sessionStorage` across tab navigation and page reloads until explicitly cleared.
+   * **Sortable Table:** Clickable sort headers (`Data Compra`, `Mês Fatura`, `Estabelecimento`, `Valor`). Columns: `Data Compra`, `Mês Fatura`, `Estabelecimento / Origem`, `Observações`, `Categoria` (rendering `Investimento • Aporte` / `Investimento • Resgate` badges for investment entries), `Conta`, `Forma`, `Valor` (`-` for contributions, `+` for redemptions), and row action buttons (**Editar**, **Duplicar p/ próximo mês**, **Excluir**). Future entries (`purchaseDate > today`) display a subtle `Previsto` badge.
+   * **4-Tab Transaction Modal (`Novo` / `Editar Lançamento`):** Tabs for **Despesa**, **Receita**, **Transferência**, and **Investimento** (`Aporte` / `Resgate` linked directly to an investment asset and bank account, supporting both creation and editing).
 3. **Parcelamentos (`/installments`):**
    * Active and completed installment groups showing `description`, `counterparty`, `account`, progress (`X/N parcelas`), `valor parcela`, `valor restante`, and actions to delete the group or edit individual installments.
 4. **Checagem Bancária (`/reconciliation`):**

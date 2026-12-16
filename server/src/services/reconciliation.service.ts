@@ -97,7 +97,7 @@ export function getYearlyReconciliation(year: number): YearlyReconciliationRespo
 
   const maxYearMonth = formatYearMonth(year, 12);
 
-  // Load all transactions and investment movements up to December of the requested year
+  // Load all transactions (including linked investment movements) up to December of the requested year
   const allTransactions = db
     .select({
       kind: transactions.kind,
@@ -105,20 +105,14 @@ export function getYearlyReconciliation(year: number): YearlyReconciliationRespo
       billingMonth: transactions.billingMonth,
       accountId: transactions.accountId,
       destinationAccountId: transactions.destinationAccountId,
+      investmentMovementType: investmentMovements.type,
     })
     .from(transactions)
+    .leftJoin(
+      investmentMovements,
+      eq(transactions.investmentMovementId, investmentMovements.id),
+    )
     .where(lte(transactions.billingMonth, maxYearMonth))
-    .all();
-
-  const allMovements = db
-    .select({
-      type: investmentMovements.type,
-      amountCents: investmentMovements.amountCents,
-      yearMonth: investmentMovements.yearMonth,
-      accountId: investmentMovements.accountId,
-    })
-    .from(investmentMovements)
-    .where(lte(investmentMovements.yearMonth, maxYearMonth))
     .all();
 
   const savedChecks = db.select().from(monthlyReconciliations).all();
@@ -152,18 +146,13 @@ export function getYearlyReconciliation(year: number): YearlyReconciliationRespo
         const destBucket = getOrCreateBucket(tx.destinationAccountId, tx.billingMonth);
         destBucket.deltaCents += tx.amountCents;
       }
-    }
-  }
-
-  for (const mov of allMovements) {
-    if (mov.accountId === null) continue;
-
-    if (mov.type === 'redemption') {
-      const bucket = getOrCreateBucket(mov.accountId, mov.yearMonth);
-      bucket.deltaCents += mov.amountCents;
-    } else if (mov.type === 'contribution') {
-      const bucket = getOrCreateBucket(mov.accountId, mov.yearMonth);
-      bucket.deltaCents -= mov.amountCents;
+    } else if (tx.kind === 'investment') {
+      const bucket = getOrCreateBucket(tx.accountId, tx.billingMonth);
+      if (tx.investmentMovementType === 'redemption') {
+        bucket.deltaCents += tx.amountCents;
+      } else if (tx.investmentMovementType === 'contribution') {
+        bucket.deltaCents -= tx.amountCents;
+      }
     }
   }
 

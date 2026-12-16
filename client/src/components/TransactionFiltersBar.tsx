@@ -143,8 +143,8 @@ export function TransactionFiltersBar({
                 'categoryId',
                 value === ''
                   ? undefined
-                  : value === 'transfer'
-                    ? 'transfer'
+                  : value === 'transfer' || value === 'investment'
+                    ? value
                     : Number(value),
               );
             }}
@@ -152,6 +152,7 @@ export function TransactionFiltersBar({
           >
             <option value="">Todas as Categorias</option>
             <option value="transfer">Transferência</option>
+            <option value="investment">Investimento</option>
             {categories.map((cat) => (
               <option key={cat.id} value={cat.id}>
                 {cat.name}
@@ -205,6 +206,7 @@ export function TransactionFiltersBar({
             <option value="expense">Despesa</option>
             <option value="income">Receita</option>
             <option value="transfer">Transferência</option>
+            <option value="investment">Investimento</option>
           </select>
         </div>
 

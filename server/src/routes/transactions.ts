@@ -20,9 +20,11 @@ const listQuerySchema = z.object({
     year: z.coerce.number().int().min(1900).max(2200).optional(),
     month: z.coerce.number().int().min(1).max(12).optional(),
     accountId: z.coerce.number().int().positive().optional(),
-    categoryId: z.union([z.literal('transfer'), z.coerce.number().int().positive()]).optional(),
+    categoryId: z
+        .union([z.literal('transfer'), z.literal('investment'), z.coerce.number().int().positive()])
+        .optional(),
     paymentMethodId: z.coerce.number().int().positive().optional(),
-    kind: z.enum(['income', 'expense', 'transfer']).optional(),
+    kind: z.enum(['income', 'expense', 'transfer', 'investment']).optional(),
     billingMonth: z.string().regex(yearMonthRegex).optional(),
     purchaseDate: z.string().regex(isoDateRegex).optional(),
     counterparty: z.string().optional(),
@@ -37,7 +39,7 @@ const counterpartiesQuerySchema = z.object({
 
 const transactionBodySchema = z
     .object({
-        kind: z.enum(['income', 'expense', 'transfer']),
+        kind: z.enum(['income', 'expense', 'transfer', 'investment']),
         amountCents: z.number().int().positive(),
         purchaseDate: z.string().regex(isoDateRegex),
         billingMonth: z.string().regex(yearMonthRegex).optional(),
@@ -47,6 +49,9 @@ const transactionBodySchema = z
         paymentMethodId: z.number().int().positive().nullable().optional(),
         counterparty: z.string().max(160).nullable().optional(),
         notes: z.string().max(500).nullable().optional(),
+        investmentId: z.number().int().positive().nullable().optional(),
+        investmentMovementType: z.enum(['contribution', 'redemption']).nullable().optional(),
+        closeAsset: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
         if (data.kind === 'transfer') {

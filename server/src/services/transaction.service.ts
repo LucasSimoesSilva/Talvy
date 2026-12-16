@@ -1,17 +1,46 @@
 import { and, asc, desc, eq, isNotNull, ne, or, sql, type SQL } from 'drizzle-orm';
-import { db } from '../db/index.js';
-import { accounts, categories, paymentMethods, transactions } from '../db/schema.js';
+import { db, withTransaction } from '../db/index.js';
+import {
+    accounts,
+    categories,
+    investmentMovements,
+    investments,
+    paymentMethods,
+    transactions,
+} from '../db/schema.js';
+import { recordInvestmentMovement, replayAssetBalance } from './investment.service.js';
 
-export type TransactionKind = 'income' | 'expense' | 'transfer';
+export type TransactionKind = 'income' | 'expense' | 'transfer' | 'investment';
 export type TransactionSortField = 'purchaseDate' | 'billingMonth' | 'counterparty' | 'amountCents';
 export type SortDirection = 'asc' | 'desc';
-export type CategoryFilterValue = number | 'transfer';
+export type CategoryFilterValue = number | 'transfer' | 'investment';
+
+export interface EnrichedTransaction {
+    id: number;
+    kind: TransactionKind;
+    amountCents: number;
+    purchaseDate: string;
+    billingMonth: string;
+    accountId: number;
+    destinationAccountId: number | null;
+    categoryId: number | null;
+    paymentMethodId: number | null;
+    counterparty: string | null;
+    notes: string | null;
+    installmentGroupId: number | null;
+    installmentNumber: number | null;
+    investmentMovementId: number | null;
+    investmentId: number | null;
+    investmentName: string | null;
+    investmentMovementType: 'contribution' | 'redemption' | null;
+    createdAt: string;
+}
 
 export interface TransactionFilters {
     year?: number | undefined;
     month?: number | undefined;
     accountId?: number | undefined;
-    categoryId?: number | 'transfer' | undefined;
+    categoryId?: CategoryFilterValue | undefined;
     paymentMethodId?: number | undefined;
     kind?: TransactionKind | undefined;
     billingMonth?: string | undefined;
@@ -33,6 +62,9 @@ export interface TransactionInput {
     paymentMethodId?: number | null | undefined;
     counterparty?: string | null | undefined;
     notes?: string | null | undefined;
+    investmentId?: number | null | undefined;
+    investmentMovementType?: 'contribution' | 'redemption' | null | undefined;
+    closeAsset?: boolean | undefined;
 }
 
 export class DomainValidationError extends Error {
@@ -98,11 +130,135 @@ export function calculateCreditBillingMonth(
     return addMonthsToYearMonth(baseYearMonth, 1);
 }
 
+function selectEnrichedTransactionRows(whereClause?: SQL, orderByClauses?: SQL[]): EnrichedTransaction[] {
+    const rows = db
+        .select({
+            id: transactions.id,
+            kind: transactions.kind,
+            amountCents: transactions.amountCents,
+            purchaseDate: transactions.purchaseDate,
+            billingMonth: transactions.billingMonth,
+            accountId: transactions.accountId,
+            destinationAccountId: transactions.destinationAccountId,
+            categoryId: transactions.categoryId,
+            paymentMethodId: transactions.paymentMethodId,
+            counterparty: transactions.counterparty,
+            notes: transactions.notes,
+            installmentGroupId: transactions.installmentGroupId,
+            installmentNumber: transactions.installmentNumber,
+            investmentMovementId: transactions.investmentMovementId,
+            investmentId: investmentMovements.investmentId,
+            investmentName: investments.name,
+            movementType: investmentMovements.type,
+            createdAt: transactions.createdAt,
+        })
+        .from(transactions)
+        .leftJoin(
+            investmentMovements,
+            eq(transactions.investmentMovementId, investmentMovements.id),
+        )
+        .leftJoin(investments, eq(investmentMovements.investmentId, investments.id))
+        .where(whereClause)
+        .orderBy(...(orderByClauses ?? [desc(transactions.id)]))
+        .all();
+
+    return rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        amountCents: row.amountCents,
+        purchaseDate: row.purchaseDate,
+        billingMonth: row.billingMonth,
+        accountId: row.accountId,
+        destinationAccountId: row.destinationAccountId,
+        categoryId: row.categoryId,
+        paymentMethodId: row.paymentMethodId,
+        counterparty: row.counterparty,
+        notes: row.notes,
+        installmentGroupId: row.installmentGroupId,
+        installmentNumber: row.installmentNumber,
+        investmentMovementId: row.investmentMovementId,
+        investmentId: row.investmentId ?? null,
+        investmentName: row.investmentName ?? null,
+        investmentMovementType:
+            row.movementType === 'contribution' || row.movementType === 'redemption'
+                ? row.movementType
+                : null,
+        createdAt: row.createdAt,
+    }));
+}
+
+function getEnrichedTransactionById(id: number): EnrichedTransaction | undefined {
+    return selectEnrichedTransactionRows(eq(transactions.id, id))[0];
+}
+
+function getEnrichedTransactionByMovementId(movementId: number): EnrichedTransaction | undefined {
+    return selectEnrichedTransactionRows(eq(transactions.investmentMovementId, movementId))[0];
+}
+
+/**
+ * Validates that an investment asset's balance never drops below zero after a movement edit.
+ */
+function assertAssetBalanceNonNegative(
+    assetId: number,
+    overrideMovement?: {
+        id: number;
+        type: 'contribution' | 'redemption';
+        amountCents: number;
+        date: string;
+        yearMonth: string;
+    },
+    excludeMovementId?: number,
+): void {
+    const asset = db.select().from(investments).where(eq(investments.id, assetId)).get();
+    if (!asset) {
+        throw new DomainValidationError('Ativo de investimento não encontrado.', 404);
+    }
+
+    const rawMovements = db
+        .select()
+        .from(investmentMovements)
+        .where(eq(investmentMovements.investmentId, assetId))
+        .all();
+
+    const simulated = rawMovements
+        .filter((m) => m.id !== excludeMovementId)
+        .map((m) =>
+            overrideMovement && m.id === overrideMovement.id
+                ? {
+                    id: m.id,
+                    type: overrideMovement.type,
+                    amountCents: overrideMovement.amountCents,
+                    date: overrideMovement.date,
+                    yearMonth: overrideMovement.yearMonth,
+                }
+                : {
+                    id: m.id,
+                    type: m.type,
+                    amountCents: m.amountCents,
+                    date: m.date,
+                    yearMonth: m.yearMonth,
+                },
+        );
+
+    simulated.sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return a.id - b.id;
+    });
+
+    const resultingBalance = replayAssetBalance(asset.initialBalanceCents, simulated);
+    if (resultingBalance < 0) {
+        throw new DomainValidationError(
+            'O saldo do investimento não pode ficar negativo após esta alteração.',
+            400,
+        );
+    }
+}
+
 /**
  * Validates foreign keys and normalizes payload fields according to transaction kind
  * and credit card closing rules.
  */
-function normalizeTransactionPayload(input: TransactionInput) {
+function normalizeStandardTransactionPayload(input: TransactionInput) {
     const [sourceAccount] = db
         .select()
         .from(accounts)
@@ -183,7 +339,7 @@ function normalizeTransactionPayload(input: TransactionInput) {
             : input.purchaseDate.slice(0, 7));
 
     return {
-        kind: input.kind,
+        kind: input.kind === 'income' ? ('income' as const) : ('expense' as const),
         amountCents: input.amountCents,
         purchaseDate: input.purchaseDate,
         billingMonth: resolvedBillingMonth,
@@ -199,7 +355,7 @@ function normalizeTransactionPayload(input: TransactionInput) {
 /**
  * Lists transactions matching all combinable filter criteria and sort parameters.
  */
-export function listTransactions(filters: TransactionFilters) {
+export function listTransactions(filters: TransactionFilters): EnrichedTransaction[] {
     const conditions: SQL[] = [];
 
     if (filters.year != null) {
@@ -224,6 +380,8 @@ export function listTransactions(filters: TransactionFilters) {
 
     if (filters.categoryId === 'transfer') {
         conditions.push(eq(transactions.kind, 'transfer'));
+    } else if (filters.categoryId === 'investment') {
+        conditions.push(eq(transactions.kind, 'investment'));
     } else if (filters.categoryId != null) {
         conditions.push(eq(transactions.categoryId, filters.categoryId));
     }
@@ -275,13 +433,10 @@ export function listTransactions(filters: TransactionFilters) {
         }
     })();
 
-    const query = db
-        .select()
-        .from(transactions)
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(...orderByClauses);
-
-    return query.all();
+    return selectEnrichedTransactionRows(
+        conditions.length > 0 ? and(...conditions) : undefined,
+        orderByClauses,
+    );
 }
 
 /**
@@ -312,10 +467,46 @@ export function listCounterparties(search?: string): string[] {
 }
 
 /**
- * Creates a single transaction (income, expense, or single-entry transfer).
+ * Creates a single transaction (income, expense, single-entry transfer, or linked investment movement).
  */
-export function createTransaction(input: TransactionInput) {
-    const normalized = normalizeTransactionPayload(input);
+export function createTransaction(input: TransactionInput): EnrichedTransaction {
+    if (input.kind === 'investment') {
+        if (!input.investmentId) {
+            throw new DomainValidationError('Selecione um ativo de investimento.', 400);
+        }
+        if (
+            input.investmentMovementType !== 'contribution' &&
+            input.investmentMovementType !== 'redemption'
+        ) {
+            throw new DomainValidationError(
+                'Informe o tipo da movimentação de investimento (aporte ou resgate).',
+                400,
+            );
+        }
+
+        const updatedAsset = recordInvestmentMovement(input.investmentId, {
+            type: input.investmentMovementType,
+            amountCents: input.amountCents,
+            date: input.purchaseDate,
+            yearMonth: input.billingMonth ?? input.purchaseDate.slice(0, 7),
+            accountId: input.accountId,
+            closeAsset: input.closeAsset,
+            notes: input.notes,
+        });
+
+        const latestMovement = updatedAsset.movements[0];
+        const createdEnriched = latestMovement
+            ? getEnrichedTransactionByMovementId(latestMovement.id)
+            : undefined;
+
+        if (!createdEnriched) {
+            throw new DomainValidationError('Erro ao recuperar lançamento de investimento criado.', 500);
+        }
+
+        return createdEnriched;
+    }
+
+    const normalized = normalizeStandardTransactionPayload(input);
     const now = new Date().toISOString();
 
     const [created] = db
@@ -324,66 +515,225 @@ export function createTransaction(input: TransactionInput) {
             ...normalized,
             installmentGroupId: null,
             installmentNumber: null,
+            investmentMovementId: null,
             createdAt: now,
         })
-        .returning()
+        .returning({ id: transactions.id })
         .all();
 
-    return created;
+    if (!created) {
+        throw new DomainValidationError('Erro ao criar lançamento.', 500);
+    }
+
+    const enriched = getEnrichedTransactionById(created.id);
+    if (!enriched) {
+        throw new DomainValidationError('Erro ao recuperar lançamento criado.', 500);
+    }
+
+    return enriched;
 }
 
 /**
- * Updates an existing transaction by ID.
+ * Updates an existing transaction by ID, keeping linked investment_movements in sync.
  */
-export function updateTransaction(id: number, input: TransactionInput) {
-    const [existing] = db
-        .select()
-        .from(transactions)
-        .where(eq(transactions.id, id))
-        .all();
+export function updateTransaction(id: number, input: TransactionInput): EnrichedTransaction {
+    const existing = getEnrichedTransactionById(id);
 
     if (!existing) {
         throw new DomainValidationError('Lançamento não encontrado.', 404);
     }
 
-    const normalized = normalizeTransactionPayload(input);
+    if (existing.kind === 'investment') {
+        if (input.kind !== 'investment') {
+            throw new DomainValidationError(
+                'Não é possível alterar o tipo de um lançamento de investimento.',
+                400,
+            );
+        }
 
-    const [updated] = db
-        .update(transactions)
+        if (existing.investmentMovementId == null) {
+            throw new DomainValidationError(
+                'Movimentação de investimento vinculada não encontrada.',
+                404,
+            );
+        }
+
+        const existingMovement = db
+            .select()
+            .from(investmentMovements)
+            .where(eq(investmentMovements.id, existing.investmentMovementId))
+            .get();
+
+        if (!existingMovement) {
+            throw new DomainValidationError(
+                'Movimentação de investimento vinculada não encontrada.',
+                404,
+            );
+        }
+
+        const targetAccount = db
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(eq(accounts.id, input.accountId))
+            .get();
+
+        if (!targetAccount) {
+            throw new DomainValidationError('Conta bancária selecionada não encontrada.', 404);
+        }
+
+        const targetAssetId = input.investmentId ?? existingMovement.investmentId;
+        const targetAsset = db
+            .select()
+            .from(investments)
+            .where(eq(investments.id, targetAssetId))
+            .get();
+
+        if (!targetAsset) {
+            throw new DomainValidationError('Ativo de investimento não encontrado.', 404);
+        }
+
+        if (targetAssetId !== existingMovement.investmentId && targetAsset.status === 'closed') {
+            throw new DomainValidationError(
+                'Não é possível vincular movimentação a um ativo encerrado.',
+                400,
+            );
+        }
+
+        const nextMovementType =
+            input.investmentMovementType ??
+            (existingMovement.type === 'redemption' ? 'redemption' : 'contribution');
+
+        const resolvedYearMonth = input.billingMonth ?? input.purchaseDate.slice(0, 7);
+        const normalizedNotes = input.notes?.trim() || null;
+
+        if (targetAssetId === existingMovement.investmentId) {
+            assertAssetBalanceNonNegative(targetAssetId, {
+                id: existingMovement.id,
+                type: nextMovementType,
+                amountCents: input.amountCents,
+                date: input.purchaseDate,
+                yearMonth: resolvedYearMonth,
+            });
+        } else {
+            assertAssetBalanceNonNegative(
+                existingMovement.investmentId,
+                undefined,
+                existingMovement.id,
+            );
+            const targetEnriched = db
+                .select()
+                .from(investmentMovements)
+                .where(eq(investmentMovements.investmentId, targetAssetId))
+                .all();
+            const simulatedTarget = [
+                ...targetEnriched.map((m) => ({
+                    id: m.id,
+                    type: m.type,
+                    amountCents: m.amountCents,
+                    date: m.date,
+                    yearMonth: m.yearMonth,
+                })),
+                {
+                    id: Number.MAX_SAFE_INTEGER,
+                    type: nextMovementType,
+                    amountCents: input.amountCents,
+                    date: input.purchaseDate,
+                    yearMonth: resolvedYearMonth,
+                },
+            ].sort((a, b) => (a.date !== b.date ? a.date.localeCompare(b.date) : a.id - b.id));
+
+            if (replayAssetBalance(targetAsset.initialBalanceCents, simulatedTarget) < 0) {
+                throw new DomainValidationError(
+                    'O valor do resgate não pode ser maior que o saldo atual do investimento.',
+                    400,
+                );
+            }
+        }
+
+        withTransaction(() => {
+            db.update(investmentMovements)
+                .set({
+                    investmentId: targetAssetId,
+                    type: nextMovementType,
+                    amountCents: input.amountCents,
+                    date: input.purchaseDate,
+                    yearMonth: resolvedYearMonth,
+                    accountId: input.accountId,
+                    notes: normalizedNotes,
+                })
+                .where(eq(investmentMovements.id, existingMovement.id))
+                .run();
+
+            db.update(transactions)
+                .set({
+                    amountCents: input.amountCents,
+                    purchaseDate: input.purchaseDate,
+                    billingMonth: resolvedYearMonth,
+                    accountId: input.accountId,
+                    counterparty: targetAsset.name,
+                    notes: normalizedNotes,
+                })
+                .where(eq(transactions.id, id))
+                .run();
+
+            if (nextMovementType === 'redemption' && input.closeAsset) {
+                db.update(investments)
+                    .set({ status: 'closed' })
+                    .where(eq(investments.id, targetAssetId))
+                    .run();
+            }
+        });
+
+        return getEnrichedTransactionById(id)!;
+    }
+
+    if (input.kind === 'investment') {
+        throw new DomainValidationError(
+            'Não é possível converter um lançamento comum em movimentação de investimento.',
+            400,
+        );
+    }
+
+    const normalized = normalizeStandardTransactionPayload(input);
+
+    db.update(transactions)
         .set(normalized)
         .where(eq(transactions.id, id))
-        .returning()
-        .all();
+        .run();
 
-    return updated;
+    return getEnrichedTransactionById(id)!;
 }
 
 /**
- * Deletes a single transaction by ID.
+ * Deletes a single transaction by ID (and deletes its linked investment_movement if applicable).
  */
-export function deleteTransaction(id: number) {
-    const [deleted] = db
-        .delete(transactions)
-        .where(eq(transactions.id, id))
-        .returning()
-        .all();
+export function deleteTransaction(id: number): EnrichedTransaction {
+    const existing = getEnrichedTransactionById(id);
 
-    if (!deleted) {
+    if (!existing) {
         throw new DomainValidationError('Lançamento não encontrado.', 404);
     }
 
-    return deleted;
+    withTransaction(() => {
+        if (existing.kind === 'investment' && existing.investmentMovementId != null) {
+            db.delete(investmentMovements)
+                .where(eq(investmentMovements.id, existing.investmentMovementId))
+                .run();
+        }
+
+        db.delete(transactions)
+            .where(eq(transactions.id, id))
+            .run();
+    });
+
+    return existing;
 }
 
 /**
  * Duplicates an existing transaction to the next calendar/billing month as a standalone entry.
  */
-export function duplicateTransactionToNextMonth(id: number) {
-    const [existing] = db
-        .select()
-        .from(transactions)
-        .where(eq(transactions.id, id))
-        .all();
+export function duplicateTransactionToNextMonth(id: number): EnrichedTransaction {
+    const existing = getEnrichedTransactionById(id);
 
     if (!existing) {
         throw new DomainValidationError('Lançamento não encontrado.', 404);
@@ -391,6 +741,36 @@ export function duplicateTransactionToNextMonth(id: number) {
 
     const nextPurchaseDate = addMonthsToDate(existing.purchaseDate, 1);
     const nextBillingMonth = addMonthsToYearMonth(existing.billingMonth, 1);
+
+    if (existing.kind === 'investment') {
+        if (!existing.investmentId || !existing.investmentMovementType) {
+            throw new DomainValidationError(
+                'Não foi possível duplicar o lançamento de investimento sem ativo vinculado.',
+                400,
+            );
+        }
+
+        const updatedAsset = recordInvestmentMovement(existing.investmentId, {
+            type: existing.investmentMovementType,
+            amountCents: existing.amountCents,
+            date: nextPurchaseDate,
+            yearMonth: nextBillingMonth,
+            accountId: existing.accountId,
+            notes: existing.notes,
+        });
+
+        const latestMovement = updatedAsset.movements[0];
+        const duplicatedEnriched = latestMovement
+            ? getEnrichedTransactionByMovementId(latestMovement.id)
+            : undefined;
+
+        if (!duplicatedEnriched) {
+            throw new DomainValidationError('Erro ao recuperar lançamento duplicado.', 500);
+        }
+
+        return duplicatedEnriched;
+    }
+
     const now = new Date().toISOString();
 
     const [duplicated] = db
@@ -408,10 +788,20 @@ export function duplicateTransactionToNextMonth(id: number) {
             notes: existing.notes,
             installmentGroupId: null,
             installmentNumber: null,
+            investmentMovementId: null,
             createdAt: now,
         })
-        .returning()
+        .returning({ id: transactions.id })
         .all();
 
-    return duplicated;
+    if (!duplicated) {
+        throw new DomainValidationError('Erro ao duplicar lançamento.', 500);
+    }
+
+    const enriched = getEnrichedTransactionById(duplicated.id);
+    if (!enriched) {
+        throw new DomainValidationError('Erro ao recuperar lançamento duplicado.', 500);
+    }
+
+    return enriched;
 }

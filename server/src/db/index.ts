@@ -22,7 +22,26 @@ sqlite.exec('PRAGMA foreign_keys = ON;');
 export const db = drizzle({ client: sqlite });
 
 /**
- * Ensures all 9 SQLite tables exist on server startup.
+ * Executes a synchronous callback inside an atomic SQLite transaction.
+ */
+export function withTransaction<T>(fn: () => T): T {
+  sqlite.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    sqlite.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      sqlite.exec('ROLLBACK');
+    } catch {
+      // Ignore rollback errors if transaction was already aborted
+    }
+    throw error;
+  }
+}
+
+/**
+ * Ensures all 9 SQLite tables and incremental schema columns exist on server startup.
  * Safe to execute idempotently across restarts.
  */
 export function runStartupMigrations(): void {
@@ -86,6 +105,7 @@ export function runStartupMigrations(): void {
       notes TEXT,
       installment_group_id INTEGER REFERENCES installment_groups(id) ON DELETE CASCADE,
       installment_number INTEGER,
+      investment_movement_id INTEGER REFERENCES investment_movements(id) ON DELETE CASCADE,
       created_at TEXT NOT NULL
     );
 
@@ -120,5 +140,67 @@ export function runStartupMigrations(): void {
       account_id INTEGER REFERENCES accounts(id),
       notes TEXT
     );
+  `);
+
+  // Idempotent column migration for existing talvy.db databases
+  const transactionColumns = sqlite
+    .prepare('PRAGMA table_info(transactions)')
+    .all() as Array<{ name: string }>;
+
+  const hasInvestmentMovementId = transactionColumns.some(
+    (col) => col.name === 'investment_movement_id',
+  );
+
+  if (!hasInvestmentMovementId) {
+    sqlite.exec(`
+      ALTER TABLE transactions
+      ADD COLUMN investment_movement_id INTEGER REFERENCES investment_movements(id) ON DELETE CASCADE;
+    `);
+  }
+
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS transactions_investment_movement_idx
+    ON transactions(investment_movement_id);
+  `);
+
+  // Idempotent backfill for pre-existing contribution/redemption movements without linked transactions
+  sqlite.exec(`
+    INSERT INTO transactions (
+      kind,
+      amount_cents,
+      purchase_date,
+      billing_month,
+      account_id,
+      destination_account_id,
+      category_id,
+      payment_method_id,
+      counterparty,
+      notes,
+      installment_group_id,
+      installment_number,
+      investment_movement_id,
+      created_at
+    )
+    SELECT
+      'investment',
+      im.amount_cents,
+      im.date,
+      im.year_month,
+      COALESCE(im.account_id, i.account_id),
+      NULL,
+      NULL,
+      NULL,
+      i.name,
+      im.notes,
+      NULL,
+      NULL,
+      im.id,
+      datetime('now')
+    FROM investment_movements im
+    INNER JOIN investments i ON i.id = im.investment_id
+    WHERE im.type IN ('contribution', 'redemption')
+      AND NOT EXISTS (
+        SELECT 1 FROM transactions t WHERE t.investment_movement_id = im.id
+      );
   `);
 }

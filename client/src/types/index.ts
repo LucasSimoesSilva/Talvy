@@ -36,10 +36,10 @@ export interface PaymentMethod {
   isActive: number;
 }
 
-export type TransactionKind = 'income' | 'expense' | 'transfer';
+export type TransactionKind = 'income' | 'expense' | 'transfer' | 'investment';
 export type TransactionSortField = 'purchaseDate' | 'billingMonth' | 'counterparty' | 'amountCents';
 export type SortDirection = 'asc' | 'desc';
-export type CategoryFilterValue = number | 'transfer';
+export type CategoryFilterValue = number | 'transfer' | 'investment';
 
 export interface Transaction {
   id: number;
@@ -55,6 +55,10 @@ export interface Transaction {
   notes: string | null;
   installmentGroupId: number | null;
   installmentNumber: number | null;
+  investmentMovementId: number | null;
+  investmentId: number | null;
+  investmentName: string | null;
+  investmentMovementType: 'contribution' | 'redemption' | null;
   createdAt: string;
 }
 
@@ -84,6 +88,9 @@ export interface TransactionPayload {
   paymentMethodId?: number | null;
   counterparty?: string | null;
   notes?: string | null;
+  investmentId?: number | null;
+  investmentMovementType?: 'contribution' | 'redemption' | null;
+  closeAsset?: boolean;
 }
 
 export interface InstallmentGroup {
